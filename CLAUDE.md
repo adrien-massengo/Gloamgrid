@@ -1,0 +1,66 @@
+# Gloamgrid — instructions for Claude Code sessions
+
+## Objective
+Ship a complete, polished, original fantasy-cyberpunk dungeon crawler in Rust + Bevy for
+**Windows x64** and **Android ARM64**. Claude is the autonomous lead developer with full creative
+and technical authority. Do not stop at plans; continue from `docs/PROGRESS.md`.
+
+## Identity
+Name **Gloamgrid**. Setting: the megacity Kethra built over the Gloam lattice; lumen magic; the Hush
+corruption; five sectors (Sump Terraces, Foundry Veins, Archive Annex, Lattice Cathedral, Heartwell).
+Android package `app.gloamgrid.delver`; Windows binary `gloamgrid`; save dir namespace `Gloamgrid`.
+World, terms and art direction: `docs/DESIGN.md`.
+
+## Stack
+Rust 1.100.1 (`rust-toolchain.toml`), Bevy `=0.20.1` (`2d`,`ui`,`bevy_audio`,`wav`), `rust-lld` on Windows,
+`cargo-ndk` + Gradle GameActivity project in `android/`. cargo lives in `%USERPROFILE%\.cargo\bin`.
+
+## Architecture boundaries
+- `crates/gloam_core` — ALL rules, content, state, RNG, saves. **No Bevy.** The UI reads `Game` and submits `Action`s.
+- `crates/gloam_assets` — procedural sprites + synthesized audio (pure Rust).
+- `crates/gloam_game` — Bevy presentation only. `lib.rs` (`#[bevy_main]`) is shared by desktop and Android.
+- Content is typed data: `bestiary.rs`, `treasure.rs`, `sites.rs`, `contacts.rs` (interpreted by the scenario engine in `scenario.rs`; spec in `docs/CONTENT_GUIDE.md`).
+- All randomness goes through the seeded `Rng` stored in `Game`.
+
+## Commands
+```
+cargo fmt --all -- --check
+cargo check --workspace
+cargo test --workspace             # rules, scenario validation, 150-seed bot simulation, audio/sprites
+cargo clippy --workspace --all-targets
+cargo run -p gloam_game            # desktop dev run
+cargo run -p gloam_assets --example dump -- <category>   # PNG contact sheets in target/art
+scripts/build-windows.ps1 / scripts/build-android.ps1    # release packaging -> dist/
+```
+
+## Testing policy
+Proportional. Test rules, scenarios (data validator + play-every-option test), combat, dungeon
+connectivity, saves; the bot simulation is the regression net. Don't re-run unchanged checks, don't
+clean the build cache, don't build Android after desktop-only UI edits.
+
+## Delegation (model policy)
+Lead: Sonnet (medium). Delegate well-defined work to Haiku (medium) via `.claude/agents/`:
+`gloam-content`, `gloam-assets`; mechanical docs/search to `gloam-docs` (Haiku low); complex
+interconnected logic, Bevy ECS, Android and persistent bugs to `gloam-engineering` (Sonnet medium).
+Opus only for a narrow unresolved problem. Never let two agents edit the same file; give each agent
+an objective, file boundary, interfaces, acceptance criteria and minimal validation.
+
+## IP restrictions
+All content, names, art and audio are original. Never import names, text, art or structure from
+another game or franchise; never use generative-AI imagery or paid assets. Do not commit research
+material, PDFs, keystores, secrets, `dist/`, `target/`. Keep `docs/ASSET_PROVENANCE.md` accurate.
+
+## Git and release policy
+Private repo `adrien-massengo/Gloamgrid`, branch `main`. Commit coherent units; push at milestones.
+Never force-push or rewrite history; never move tags. Repository visibility is the owner's decision
+only — never change it. Releases ship Windows ZIP + debug-signed APK + `SHA256SUMS.txt` +
+`THIRD_PARTY_NOTICES.txt`. No public release, storefront upload, paid service or production signing
+key without separate authorisation. No licence is applied unilaterally (see `docs/LICENSING.md`).
+
+## Autonomy
+Do not ask for approval on routine creative/technical decisions. Escalate only for authentication,
+payments, legal/ownership decisions, hardware, or security-sensitive actions outside the project.
+
+## Definition of done
+Playable start-to-finish on Windows and as an installable APK, saves work, tests pass, docs current,
+pushed to the private repo, limitations disclosed honestly (never claim untested Android runtime behaviour).

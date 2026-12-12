@@ -1,0 +1,9 @@
+[package]
+name = "gloam_assets"
+description = "Procedural 1-bit pixel art and synthesized audio for Gloamgrid (pure Rust, no engine)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]

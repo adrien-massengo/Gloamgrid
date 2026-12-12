@@ -1,0 +1,27 @@
+[workspace]
+resolver = "3"
+members = ["crates/gloam_core", "crates/gloam_assets", "crates/gloam_game"]
+
+[workspace.package]
+version = "1.0.0"
+edition = "2024"
+license = "LicenseRef-Private"
+publish = false
+
+[workspace.dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+# Fast-iteration dev profile: our code lightly optimised, dependencies fully optimised.
+[profile.dev]
+opt-level = 1
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+opt-level = 3
+
+[profile.release]
+codegen-units = 1
+lto = "thin"
+opt-level = 3
+strip = true

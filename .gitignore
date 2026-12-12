@@ -1,0 +1,40 @@
+# Build output
+/target/
+/target-android/
+**/target/
+/dist/
+*.apk
+*.aab
+*.pdb
+
+# Restricted reference material (private, copyrighted) — never commit
+/references/
+*.pdf
+/docs/private/
+
+# Android build intermediates & signing
+/android/.gradle/
+/android/build/
+/android/app/build/
+/android/app/src/main/jniLibs/
+/android/local.properties
+*.jks
+*.keystore
+keystore.properties
+
+# Secrets / local config
+.env
+.env.*
+**/secrets/
+.claude/settings.local.json
+
+# Editor / OS
+.idea/
+.vscode/
+*.swp
+Thumbs.db
+.DS_Store
+
+# Saves produced during local runs
+/saves/
+/android/app/src/main/assets/THIRD_PARTY_NOTICES.txt
