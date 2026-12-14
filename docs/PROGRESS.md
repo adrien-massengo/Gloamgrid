@@ -5,4 +5,5 @@
   procedural art toolkit with a 16-colour neon palette.
 - M3: content — 36 monsters, 10 bosses, 77 catalogue items, 40 sites, 36 contacts, all validated by tests.
 - M4: art (monsters, bosses, tiles per sector, icons, endings, title, app icon), UI migration, audio.
-- Remaining: final audit, release build, packaging (see CHANGELOG).
+- v1.1.0: responsive mobile UI, gestures, accessibility, sprite/audio polish, crew-size balance, licences, public release.
+- Next: real-device Android testing and human playtesting (balance and audio are automated/provisional), see README roadmap.

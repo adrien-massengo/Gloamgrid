@@ -1,6 +1,11 @@
 # Changelog
 
 ## 1.1.0 — Mobile & Polish Update
+**Verification status (honest)**: `cargo fmt/check/clippy/test` for the workspace pass (incl. a 150-seed bot simulation and
+loading a v1.0.0 save fixture); the Windows release build was smoke-run with the screenshot autopilot. Phone layouts were
+checked only as **desktop-simulated** phone-sized windows. The ARM64 APK builds, is signed with the same debug certificate
+as 1.0.0 (update-compatible; versionCode 10100) — but it has **not been run on any Android device or emulator** (the local
+emulator image failed to boot). Treat the Android build as untested at runtime. Audio and balance are automated/provisional.
 **Mobile interface (the headline change)**
 - Adaptive layout system (`layout.rs`): portrait *Phone* layout (phones, portrait tablets, narrow windows) and
   *Wide* layout (landscape/desktop) with a compact variant for landscape phones. Scale is derived from the real

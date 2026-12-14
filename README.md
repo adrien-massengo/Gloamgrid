@@ -38,8 +38,7 @@ Releases: <https://github.com/adrien-massengo/Gloamgrid/releases>. Windows x64 Z
 Android ARM64 APK (sideload; debug-signed, not on any store). Verify with `SHA256SUMS.txt`.
 
 ## Status and limitations (v1.1.0)
-- The Android build has been **built and packaged**; see CHANGELOG/release notes for what was and was not run on an
-  emulator or device. Touch, gesture, safe-area and on-screen-keyboard behaviour were developed against desktop
+- The Android APK has been **built and packaged but not run on any device or emulator** (runtime-untested). Touch, gesture, safe-area and on-screen-keyboard behaviour were developed against desktop
   simulation of phone-sized windows; real-device behaviour may differ.
 - Balance was tuned with an automated bot simulation (`gloam_core/examples/balance.rs`) — **provisional**, no human
   playtesting yet. Audio was verified by automated loudness/seam tests, not by listening.
