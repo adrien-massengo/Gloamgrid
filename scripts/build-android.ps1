@@ -46,7 +46,8 @@ if (-not (Test-Path "$jni\arm64-v8a\libgloam_game.so")) { Fail 'libgloam_game.so
 # --- Gradle (debug-signed APK; release variant also reuses the debug key, see app/build.gradle) ---
 Write-Host '== gradle assembleDebug'
 Push-Location android
-try { Run '.\gradlew.bat' @('--no-daemon', 'assembleDebug') } finally { Pop-Location }
+try { $parts = $ver.Split('.'); $code = [int]$parts[0] * 10000 + [int]$parts[1] * 100 + [int]$parts[2]
+    Run '.\gradlew.bat' @('--no-daemon', "-PgloamVersionName=$ver", "-PgloamVersionCode=$code", 'assembleDebug') } finally { Pop-Location }
 $apk = 'android\app\build\outputs\apk\debug\app-debug.apk'
 if (-not (Test-Path $apk)) { Fail "APK not found at $apk" }
 

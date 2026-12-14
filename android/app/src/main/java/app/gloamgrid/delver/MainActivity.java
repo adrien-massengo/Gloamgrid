@@ -9,6 +9,15 @@ public class MainActivity extends GameActivity {
         System.loadLibrary("gloam_game");
     }
 
+    /**
+     * The game handles Back itself (closes the topmost panel, never exits). If the native layer
+     * has not consumed the key, swallow it here so Back can never kill the app or lose progress.
+     */
+    @Override
+    public void onBackPressed() {
+        // Intentionally empty.
+    }
+
     @Override
     public void onWindowFocusChanged(boolean hasFocus) {
         super.onWindowFocusChanged(hasFocus);

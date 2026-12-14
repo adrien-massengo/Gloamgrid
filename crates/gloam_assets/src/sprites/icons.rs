@@ -65,6 +65,12 @@ pub fn icon(name: &str) -> Bitmap {
         "monster" => monster(),
         "arrow" => arrow(),
         "skull" => skull(),
+        "st_poison" => st_poison(),
+        "st_bleed" => st_bleed(),
+        "st_burn" => st_burn(),
+        "st_stun" => st_stun(),
+        "st_shield" => st_shield(),
+        "st_jam" => st_jam(),
         _ => diamond(),
     }
 }
@@ -708,6 +714,131 @@ fn skull() -> Bitmap {
     cv.ell(10.5, 7.5, 2.0, 2.0, &s(VOID), N);
     cv.vline(7, 11, 13, VOID);
     cv.vline(9, 11, 13, VOID);
+    cv.done()
+}
+
+/// Poison: an acid droplet with a bright bubble highlight.
+fn st_poison() -> Bitmap {
+    let mut cv = Cv::new(16, 16);
+    cv.poly(
+        &[
+            (8.0, 1.0),
+            (13.0, 8.5),
+            (11.0, 13.5),
+            (8.0, 15.0),
+            (5.0, 13.5),
+            (3.0, 8.5),
+        ],
+        &lit(5.0, 6.0, 9.0, ACID_RAMP),
+        O,
+    );
+    cv.line(5.0, 8.0, 5.0, 11.0, BONE);
+    cv.px(6, 6, BONE);
+    cv.done()
+}
+
+/// Bleed: a crimson drop over a small splash.
+fn st_bleed() -> Bitmap {
+    let mut cv = Cv::new(16, 16);
+    cv.poly(
+        &[
+            (8.0, 1.0),
+            (12.5, 8.0),
+            (11.0, 12.5),
+            (8.0, 14.0),
+            (5.0, 12.5),
+            (3.5, 8.0),
+        ],
+        &lit(5.0, 6.0, 9.0, [9, 9, 9]),
+        O,
+    );
+    cv.line(5.0, 8.0, 5.0, 11.0, AMBER);
+    cv.px(6, 6, AMBER);
+    cv.ell(3.0, 14.5, 1.2, 1.0, &s(RED), N);
+    cv.ell(13.0, 14.5, 1.2, 1.0, &s(RED), N);
+    cv.done()
+}
+
+/// Burn: a flame with a hot core.
+fn st_burn() -> Bitmap {
+    let mut cv = Cv::new(16, 16);
+    cv.poly(
+        &[
+            (8.0, 0.5),
+            (12.5, 6.0),
+            (13.5, 10.5),
+            (11.0, 14.5),
+            (8.0, 15.5),
+            (4.5, 14.5),
+            (2.5, 10.5),
+            (4.0, 6.0),
+            (6.5, 3.5),
+        ],
+        &lit(6.0, 8.0, 9.0, [9, 8, GOLD]),
+        O,
+    );
+    cv.poly(
+        &[
+            (8.0, 7.0),
+            (10.5, 10.5),
+            (9.0, 13.5),
+            (6.5, 13.5),
+            (5.5, 10.5),
+        ],
+        &s(GOLD),
+        N,
+    );
+    cv.px(8, 10, BONE);
+    cv.done()
+}
+
+/// Stun: a gold lightning bolt, the sign of a jolt.
+fn st_stun() -> Bitmap {
+    let mut cv = Cv::new(16, 16);
+    cv.poly(
+        &[
+            (10.0, 0.5),
+            (3.0, 9.0),
+            (7.0, 9.0),
+            (5.5, 15.5),
+            (13.0, 6.0),
+            (9.0, 6.0),
+            (12.5, 0.5),
+        ],
+        &lit(7.0, 4.0, 9.0, GOLD_RAMP),
+        O,
+    );
+    cv.done()
+}
+
+/// Shield: a cyan kite shield with a bright chevron.
+fn st_shield() -> Bitmap {
+    let mut cv = Cv::new(16, 16);
+    cv.poly(
+        &[
+            (2.0, 2.0),
+            (14.0, 2.0),
+            (14.0, 8.0),
+            (8.0, 15.0),
+            (2.0, 8.0),
+        ],
+        &lit(4.0, 3.0, 12.0, CYAN_RAMP),
+        O,
+    );
+    cv.line(4.0, 7.0, 8.0, 11.0, BONE);
+    cv.line(12.0, 7.0, 8.0, 11.0, BONE);
+    cv.done()
+}
+
+/// Jam: a steel cog stalled by a red slash.
+fn st_jam() -> Bitmap {
+    let mut cv = Cv::new(16, 16);
+    cv.ell(8.0, 8.0, 5.5, 5.5, &lit(5.0, 5.0, 9.0, STEEL_RAMP), O);
+    for (x, y) in [(8, 1), (8, 15), (1, 8), (15, 8)] {
+        cv.px(x, y, STEEL);
+    }
+    cv.ell(8.0, 8.0, 2.0, 2.0, &s(VOID), N);
+    cv.seg(2.0, 14.0, 14.0, 2.0, 0.9, &s(RED), N);
     cv.done()
 }
 

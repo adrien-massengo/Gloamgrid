@@ -501,24 +501,54 @@ fn overseer_husk() -> Bitmap {
 
 // ---------------------------------------------------------------- Sector 3: archive annex
 
-/// 16 Sentry Turret: a tripod gun turret with an acid-green lens.
+/// 16 Sentry Turret: a tripod gun turret. Rounded housing, a long barrel, a lit acid-green lens
+/// and seam lines on the armour.
 fn sentry_turret() -> Bitmap {
     let mut cv = new_cv();
-    limb(&mut cv, (13.0, 22.0), (6.0, 28.0), 0.9, DARK_STEEL);
-    limb(&mut cv, (19.0, 22.0), (26.0, 28.0), 0.9, DARK_STEEL);
-    cv.poly(
-        &[(8.0, 27.0), (24.0, 27.0), (20.0, 22.0), (12.0, 22.0)],
-        &lit(14.0, 23.0, 12.0, STEEL_RAMP),
+    // Tripod legs with splayed feet.
+    limb(&mut cv, (13.0, 21.0), (5.0, 28.0), 0.9, DARK_STEEL);
+    limb(&mut cv, (19.0, 21.0), (27.0, 28.0), 0.9, DARK_STEEL);
+    limb(&mut cv, (16.0, 22.0), (16.0, 29.0), 1.0, DARK_STEEL);
+    cv.rect(3.0, 28.0, 7.0, 30.0, &flat(SHADE), N);
+    cv.rect(25.0, 28.0, 29.0, 30.0, &flat(SHADE), N);
+    cv.rect(14.0, 29.0, 18.0, 30.0, &flat(SHADE), N);
+    // Pivot collar joining the legs to the housing.
+    cv.rect(12.0, 19.0, 20.0, 22.0, &lit(13.0, 19.0, 7.0, STEEL_RAMP), N);
+    cv.hline(12, 20, 21, SHADE);
+    // Rounded housing: a half dome over a wider base plate.
+    cv.shape(
+        &move |x: f32, y: f32| {
+            ((x - 16.0) / 8.0).powi(2) + ((y - 16.0) / 6.5).powi(2) <= 1.0 && y <= 18.0
+        },
+        &lit(12.0, 11.0, 14.0, STEEL_RAMP),
         N,
     );
-    cv.rect(14.0, 17.0, 18.0, 22.0, &flat(STEEL), N);
-    cv.rect(20.0, 11.0, 28.0, 14.0, &flat(SHADE), N);
-    cv.rect(28.0, 10.0, 30.0, 14.0, &flat(STEEL), N);
-    blob(&mut cv, 16.0, 13.0, 6.0, 4.0, STEEL_RAMP);
-    cv.ell(15.0, 12.0, 1.8, 1.5, &flat(ACID), N);
-    cv.px(10, 9, BONE);
-    cv.line(10.0, 9.0, 9.0, 5.0, STEEL);
-    cv.px(30, 12, ACID);
+    cv.rect(6.0, 17.0, 26.0, 20.0, &lit(9.0, 16.0, 14.0, STEEL_RAMP), N);
+    cv.hline(7, 25, 19, SHADE);
+    // Seams and rivets.
+    cv.vline(16, 10, 16, SHADE);
+    cv.px(10, 17, BONE);
+    cv.px(22, 17, BONE);
+    cv.px(20, 12, BONE);
+    // Barrel: a tapered sleeve with a dark muzzle and a bright top edge.
+    cv.rect(20.0, 11.0, 27.0, 14.0, &lit(21.0, 11.0, 9.0, STEEL_RAMP), N);
+    cv.hline(21, 26, 11, BONE);
+    cv.rect(28.0, 10.0, 30.0, 15.0, &flat(SHADE), N);
+    cv.vline(30, 11, 14, VOID);
+    // Lens: a glowing acid eye set in a dark ring, with a specular highlight.
+    cv.ell(
+        11.5,
+        13.0,
+        3.0,
+        3.0,
+        &lit(10.5, 12.0, 5.0, ACID_RAMP),
+        SHADE,
+    );
+    cv.px(10, 11, BONE);
+    cv.px(11, 13, ACID);
+    // Antenna with a blinking tip.
+    cv.line(9.0, 9.0, 6.0, 4.0, STEEL);
+    cv.px(6, 3, ACID);
     fin(cv, ACID)
 }
 
@@ -621,22 +651,59 @@ fn lockstep_guard() -> Bitmap {
     fin(cv, N)
 }
 
-/// 21 Archivist Automaton: a drawer-chested robot clutching a stack of data-books.
+/// 21 Archivist Automaton: a round-headed robot with a drawer-chested body, a lit lens and
+/// two arms clutching a stack of data-books.
 fn archivist_automaton() -> Bitmap {
     let mut cv = new_cv();
-    plate(&mut cv, 10.0, 8.0, 22.0, 26.0, STEEL_RAMP);
-    for y in [12, 16, 20, 24] {
-        cv.hline(11, 21, y, SHADE);
-        cv.px(16, y - 2, BONE);
+    // Legs: short articulated pistons with feet.
+    cv.rect(11.0, 26.0, 15.0, 29.0, &lit(12.0, 27.0, 8.0, STEEL_RAMP), N);
+    cv.rect(17.0, 26.0, 21.0, 29.0, &lit(18.0, 27.0, 8.0, STEEL_RAMP), N);
+    cv.rect(9.0, 29.0, 16.0, 30.0, &flat(SHADE), N);
+    cv.rect(16.0, 29.0, 23.0, 30.0, &flat(SHADE), N);
+    // Head: a dome with a dark visor and a lit lens.
+    cv.ballr(16.0, 6.0, 5.0, 4.4, STEEL_RAMP, N);
+    cv.shape(
+        &move |x: f32, y: f32| (x - 16.0).abs() <= 3.6 && y >= 4.5 && y <= 7.5,
+        &flat(SHADE),
+        N,
+    );
+    cv.px(14, 6, ACID);
+    cv.px(18, 6, ACID);
+    cv.line(12.0, 1.5, 11.0, 0.0, STEEL);
+    cv.px(10, 0, AMBER);
+    // Neck collar.
+    cv.rect(13.0, 10.0, 19.0, 11.0, &flat(SHADE), N);
+    // Chest: beveled drawer block with recessed drawers and brass pulls.
+    cv.poly(
+        &[
+            (9.0, 11.0),
+            (23.0, 11.0),
+            (24.0, 14.0),
+            (24.0, 25.0),
+            (8.0, 25.0),
+            (8.0, 14.0),
+        ],
+        &lit(11.0, 12.0, 16.0, STEEL_RAMP),
+        N,
+    );
+    for y in [13, 17, 21] {
+        cv.rect(11.0, y as f32, 21.0, (y + 2) as f32, &flat(SHADE), N);
+        cv.hline(15, 17, y + 1, BONE);
     }
-    plate(&mut cv, 12.0, 2.0, 20.0, 7.0, STEEL_RAMP);
-    cv.rect(13.0, 4.0, 19.0, 5.0, &flat(ACID), N);
-    plate(&mut cv, 22.0, 12.0, 25.0, 20.0, STEEL_RAMP);
-    plate(&mut cv, 2.0, 16.0, 9.0, 17.0, PALE);
-    plate(&mut cv, 2.0, 18.0, 9.0, 19.0, ACID_RAMP);
-    plate(&mut cv, 2.0, 20.0, 9.0, 21.0, PALE);
-    cv.rect(10.0, 26.0, 13.0, 30.0, &flat(SHADE), N);
-    cv.rect(18.0, 26.0, 21.0, 30.0, &flat(SHADE), N);
+    // Shoulder joints and arms reaching round a stack of books.
+    cv.ballr(8.0, 12.0, 2.2, 2.0, STEEL_RAMP, N);
+    cv.ballr(24.0, 12.0, 2.2, 2.0, STEEL_RAMP, N);
+    limb(&mut cv, (8.0, 13.0), (9.0, 21.0), 1.2, STEEL_RAMP);
+    limb(&mut cv, (24.0, 13.0), (23.0, 21.0), 1.2, STEEL_RAMP);
+    // Stack of data-books: pale cover, violet cover and an acid-green cover, each with a spine.
+    cv.rect(6.0, 20.0, 26.0, 22.0, &flat(PALE[1]), N);
+    cv.hline(7, 25, 21, SHADE);
+    cv.rect(7.0, 23.0, 25.0, 24.0, &flat(VIOLET), N);
+    cv.hline(8, 24, 23, MAGENTA);
+    cv.rect(6.0, 25.0, 26.0, 27.0, &flat(ACID_RAMP[1]), N);
+    cv.hline(7, 25, 26, SHADE);
+    cv.px(8, 20, BONE);
+    cv.px(8, 25, BONE);
     fin(cv, N)
 }
 

@@ -5,26 +5,14 @@ use crate::menu;
 use crate::play::{Ctx, FxTargets, hp_bar, log_strip, tone_color, visible_log};
 use crate::theme::*;
 use crate::ui::*;
+use crate::widgets::*;
 use bevy::prelude::*;
 use bevy::ui_widgets::ScrollArea;
 use gloam_core::bestiary::{self, Special};
 use gloam_core::combat::{CombatAction, CombatResult, EnemySource, Turn};
 use gloam_core::game::{Action, InvSlot, Phase, SceneKind, ShopKind, Trophy};
 use gloam_core::items::{Item, ItemKind, SigilUse, Slot};
-
-fn scroll_col() -> (Node, ScrollArea) {
-    (
-        Node {
-            flex_direction: FlexDirection::Column,
-            row_gap: px(4),
-            flex_grow: 1.0,
-            flex_basis: px(0),
-            overflow: Overflow::scroll_y(),
-            ..default()
-        },
-        ScrollArea,
-    )
-}
+use gloam_core::rng::Dice;
 
 // ---- Combat ------------------------------------------------------------------------------------
 
@@ -89,10 +77,22 @@ pub fn combat_view(
                 // (fx already consumed this frame; dead foes are shown faded below)
             }
             let boss = e.is_boss();
+            let phone = ctx.lay.phone();
+            let compact = ctx.lay.compact;
             let size: f32 = if boss {
-                112.0
+                if phone {
+                    120.0
+                } else if compact {
+                    80.0
+                } else {
+                    112.0
+                }
             } else if many {
-                48.0
+                if phone { 56.0 } else { 48.0 }
+            } else if phone {
+                80.0
+            } else if compact {
+                52.0
             } else {
                 64.0
             };
@@ -102,8 +102,18 @@ pub fn combat_view(
                     flex_direction: FlexDirection::Column,
                     align_items: AlignItems::Center,
                     padding: UiRect::all(px(4)),
-                    border: UiRect::all(px(if selected { 2.0 } else { 1.0 })),
-                    width: px(size + 56.0),
+                    border: UiRect::all(px(if selected { 3.0 } else { 1.0 })),
+                    width: if phone {
+                        if boss || c.enemies.len() == 1 {
+                            percent(70)
+                        } else if many {
+                            percent(31)
+                        } else {
+                            percent(47)
+                        }
+                    } else {
+                        px(size + 56.0)
+                    },
                     ..default()
                 },
                 BackgroundColor(if dead { BG } else { PANEL }),
@@ -143,28 +153,38 @@ pub fn combat_view(
                 if dead {
                     cc.spawn(text(f, "slain", SMALL, DIM));
                 } else {
-                    hp_bar(cc, f, e.hp, e.max_hp, size.min(70.0));
+                    if phone {
+                        crate::play::hp_bar_fluid(cc, f, e.hp, e.max_hp);
+                    } else {
+                        hp_bar(cc, f, e.hp, e.max_hp, size.min(70.0));
+                    }
+                    let brief = ctx.lay.compact && !selected;
                     let armor = e
                         .armor
                         .map(|a| format!("Armor {a}"))
                         .unwrap_or_else(|| "No armor".into());
-                    cc.spawn(text(
-                        f,
-                        format!("{armor} | Hit DR{}", e.hit_dr()),
-                        SMALL - 1.0,
-                        SHADE,
-                    ));
-                    cc.spawn(text(
-                        f,
-                        format!("{} {}", e.attack, e.damage),
-                        SMALL - 1.0,
-                        SHADE,
-                    ));
+                    if !brief {
+                        cc.spawn(text(
+                            f,
+                            format!("{armor} | Hit DR{}", e.hit_dr()),
+                            SMALL - 1.0,
+                            SHADE,
+                        ));
+                        cc.spawn(text(
+                            f,
+                            format!("{} {}", e.attack, e.damage),
+                            SMALL - 1.0,
+                            SHADE,
+                        ));
+                    }
+                    if selected {
+                        tag(cc, f, "TARGET", GLOW);
+                    }
                     if selected && let Some(s) = special_text(e) {
                         cc.spawn((
                             text(f, s, SMALL - 1.0, ACCENT_HI),
                             Node {
-                                max_width: px(size + 50.0),
+                                max_width: if phone { percent(100) } else { px(size + 50.0) },
                                 ..default()
                             },
                         ));
@@ -186,7 +206,17 @@ pub fn combat_view(
         })
         .with_child(banner(f, title, TITLE + 6.0, color));
     }
-    log_strip(p, ctx, 6);
+    log_strip(
+        p,
+        ctx,
+        if ctx.lay.phone() {
+            3
+        } else if ctx.lay.compact {
+            3
+        } else {
+            6
+        },
+    );
 }
 
 fn special_text(e: &gloam_core::combat::Enemy) -> Option<&'static str> {
@@ -218,6 +248,7 @@ pub fn combat_actions(p: &mut ChildSpawnerCommands, ctx: &Ctx) {
     }
     let Turn::Hero(h) = c.turn else { return };
     let hero = &ctx.g.heroes[h];
+    let phone = ctx.lay.phone() || ctx.lay.compact;
     let target = c
         .enemies
         .get(ctx.ui.target)
@@ -225,139 +256,276 @@ pub fn combat_actions(p: &mut ChildSpawnerCommands, ctx: &Ctx) {
         .or_else(|| c.first_living().map(|i| &c.enemies[i]));
     let tname = target.map(|e| e.name.clone()).unwrap_or_default();
     let dr = target.map(|e| e.hit_dr()).unwrap_or(12);
-    p.spawn(head(f, format!("{}'s turn", hero.name), HEAD, GLOW));
-    p.spawn(text(f, format!("Target: {tname}"), SMALL, SHADE));
-    p.spawn(scroll_col()).with_children(|list| {
-        let restrained = hero.has(gloam_core::hero::Condition::Entangled);
-        for (i, it) in hero.weapons.iter().enumerate() {
-            let ItemKind::Weapon(w) = &it.kind else {
-                continue;
-            };
-            let ab = w.attack_ability();
-            let m = hero.ability(ab) + w.hit_bonus as i32;
-            let hint = format!(
-                "{} {:+} vs DR{dr}, dmg {}{}",
-                ab.short(),
-                m,
-                w.damage,
-                if hero.damage_bonus() > 0 { "+1" } else { "" }
-            );
-            let verb = if w.reach == gloam_core::items::Reach::Melee {
-                "Strike"
-            } else {
-                "Shoot"
-            };
-            button(
-                list,
-                f,
-                format!("{verb}: {}", w.name),
-                Some(&hint),
-                UiAct::Game(Action::Combat(CombatAction::Attack {
-                    weapon: i,
-                    target: ctx.ui.target,
-                    mighty: ctx.ui.mighty,
-                })),
-                BtnKind::Primary,
-                !restrained,
-            );
-        }
-        if hero.weapons.is_empty() {
-            list.spawn(text(
-                f,
-                "No weapon! Run a chip, use an item, or flee.",
-                SMALL,
-                ACCENT_HI,
-            ));
-        }
-        list.spawn(Node {
-            flex_wrap: FlexWrap::Wrap,
-            row_gap: px(4),
-            ..row()
+    let restrained = hero.has(gloam_core::hero::Condition::Entangled);
+    let mute = hero.has(gloam_core::hero::Condition::Jammed);
+    let combat_chips: Vec<(usize, &gloam_core::items::Chip)> = hero
+        .chips
+        .iter()
+        .enumerate()
+        .filter_map(|(i, it)| match &it.kind {
+            ItemKind::Chip(s) if s.sigil.usage() == SigilUse::Combat => Some((i, s)),
+            _ => None,
         })
-        .with_children(|r| {
-            button_sel(
-                r,
-                f,
-                "Mighty blow",
-                Some("1 Luck: max damage"),
-                UiAct::ToggleMighty,
-                BtnKind::Quiet,
-                hero.luck > 0,
-                ctx.ui.mighty,
-            );
-            button_sel(
-                r,
-                f,
-                if hero.luck_armed {
-                    "Luck armed"
-                } else {
-                    "Arm Luck"
-                },
-                Some("Reroll next failure"),
-                UiAct::Game(Action::Combat(CombatAction::ToggleLuck)),
-                BtnKind::Quiet,
-                hero.luck > 0,
-                hero.luck_armed,
-            );
-        });
-        let mute = hero.has(gloam_core::hero::Condition::Jammed);
-        for (i, it) in hero.chips.iter().enumerate() {
-            let ItemKind::Chip(s) = &it.kind else {
-                continue;
-            };
-            if s.sigil.usage() != SigilUse::Combat {
-                continue;
-            }
-            let hint = format!(
-                "FOC {:+} vs DR{}; fail: {} dmg & crumbles",
-                hero.ability(gloam_core::stats::Ability::Focus),
-                s.dr(),
-                s.backlash()
-            );
-            button(
-                list,
-                f,
-                format!("Run {}", s.sigil.name()),
-                Some(&hint),
-                UiAct::Game(Action::Combat(CombatAction::Cast {
-                    chip: i,
-                    target: ctx.ui.target,
-                })),
-                BtnKind::Normal,
-                !mute,
-            );
-        }
-        for (i, it) in hero.pack.iter().enumerate() {
-            if matches!(
+        .collect();
+    let usable: Vec<(usize, &Item)> = hero
+        .pack
+        .iter()
+        .enumerate()
+        .filter(|(_, it)| {
+            matches!(
                 it.kind,
                 ItemKind::Potion(_) | ItemKind::NutrientBrick | ItemKind::FocusTab { .. }
-            ) {
+            )
+        })
+        .collect();
+    // On phones the three groups are tabs, so ordinary attacks are one tap from the default view.
+    let tab = if phone {
+        ctx.ui.combat_tab
+    } else {
+        CombatTab::Attack
+    };
+    let tab = match tab {
+        CombatTab::Sigils if combat_chips.is_empty() => CombatTab::Attack,
+        CombatTab::Items if usable.is_empty() => CombatTab::Attack,
+        t => t,
+    };
+    p.spawn(Node {
+        justify_content: JustifyContent::SpaceBetween,
+        flex_wrap: FlexWrap::Wrap,
+        ..row()
+    })
+    .with_children(|r| {
+        r.spawn(head(f, format!("{}'s turn", hero.name), HEAD, GLOW));
+        r.spawn(text(f, format!("Target: {tname}"), SMALL, INK));
+    });
+    if phone {
+        segmented(
+            p,
+            f,
+            vec![
+                (
+                    "Attack".into(),
+                    UiAct::CombatTab(CombatTab::Attack),
+                    tab == CombatTab::Attack,
+                ),
+                (
+                    format!("Sigils {}", combat_chips.len()),
+                    UiAct::CombatTab(CombatTab::Sigils),
+                    tab == CombatTab::Sigils,
+                ),
+                (
+                    format!("Items {}", usable.len()),
+                    UiAct::CombatTab(CombatTab::Items),
+                    tab == CombatTab::Items,
+                ),
+                (
+                    "Escape".into(),
+                    UiAct::Game(Action::Combat(CombatAction::Escape)),
+                    false,
+                ),
+            ],
+        );
+    }
+    let list_node = if phone {
+        (
+            Node {
+                flex_direction: FlexDirection::Column,
+                row_gap: px(6),
+                max_height: px((ctx.lay.h * if ctx.lay.compact { 0.32 } else { 0.26 }).max(100.0)),
+                overflow: Overflow::scroll_y(),
+                flex_shrink: 1.0,
+                ..default()
+            },
+            bevy::ui_widgets::ScrollArea,
+        )
+    } else {
+        scroll_col()
+    };
+    p.spawn(list_node).with_children(|list| {
+        if tab == CombatTab::Attack {
+            let wrap = |list: &mut ChildSpawnerCommands| {
+                list.spawn(Node {
+                    flex_wrap: FlexWrap::Wrap,
+                    column_gap: px(6),
+                    row_gap: px(6),
+                    ..row()
+                })
+                .id()
+            };
+            let grid = if phone { Some(wrap(list)) } else { None };
+            let mut attack_buttons = |list: &mut ChildSpawnerCommands| {
+                for (i, it) in hero.weapons.iter().enumerate() {
+                    let ItemKind::Weapon(w) = &it.kind else {
+                        continue;
+                    };
+                    let ab = w.attack_ability();
+                    let m = hero.ability(ab) + w.hit_bonus as i32;
+                    let hint = if restrained {
+                        "Entangled: cannot attack".to_string()
+                    } else {
+                        format!(
+                            "{} {:+} vs DR{dr}, dmg {}{}",
+                            ab.short(),
+                            m,
+                            w.damage,
+                            if hero.damage_bonus() > 0 { "+1" } else { "" }
+                        )
+                    };
+                    let verb = if w.reach == gloam_core::items::Reach::Melee {
+                        "Strike"
+                    } else {
+                        "Shoot"
+                    };
+                    let act = UiAct::Game(Action::Combat(CombatAction::Attack {
+                        weapon: i,
+                        target: ctx.ui.target,
+                        mighty: ctx.ui.mighty,
+                    }));
+                    let label = format!("{verb}: {}", w.name);
+                    if phone {
+                        list.spawn(Node {
+                            width: if hero.weapons.len() > 1 {
+                                percent(48.5)
+                            } else {
+                                percent(100)
+                            },
+                            flex_direction: FlexDirection::Column,
+                            ..default()
+                        })
+                        .with_children(|w2| {
+                            button(
+                                w2,
+                                f,
+                                label,
+                                Some(&hint),
+                                act,
+                                BtnKind::Primary,
+                                !restrained,
+                            );
+                        });
+                    } else {
+                        button(
+                            list,
+                            f,
+                            label,
+                            Some(&hint),
+                            act,
+                            BtnKind::Primary,
+                            !restrained,
+                        );
+                    }
+                }
+            };
+            if let Some(g) = grid {
+                list.commands().entity(g).with_children(&mut attack_buttons);
+            } else {
+                attack_buttons(list);
+            }
+            if hero.weapons.is_empty() {
+                list.spawn(text(
+                    f,
+                    "No weapon! Run a chip, use an item, or flee.",
+                    SMALL,
+                    ACCENT_HI,
+                ));
+            }
+            list.spawn(Node {
+                flex_wrap: FlexWrap::Wrap,
+                row_gap: px(4),
+                column_gap: px(4),
+                ..row()
+            })
+            .with_children(|r| {
+                button_sel(
+                    r,
+                    f,
+                    "Mighty blow",
+                    Some(if hero.luck > 0 {
+                        "1 Luck: max damage"
+                    } else {
+                        "No Luck left"
+                    }),
+                    UiAct::ToggleMighty,
+                    BtnKind::Quiet,
+                    hero.luck > 0,
+                    ctx.ui.mighty,
+                );
+                button_sel(
+                    r,
+                    f,
+                    if hero.luck_armed {
+                        "Luck armed"
+                    } else {
+                        "Arm Luck"
+                    },
+                    Some(if hero.luck > 0 {
+                        "Reroll next failure"
+                    } else {
+                        "No Luck left"
+                    }),
+                    UiAct::Game(Action::Combat(CombatAction::ToggleLuck)),
+                    BtnKind::Quiet,
+                    hero.luck > 0,
+                    hero.luck_armed,
+                );
+            });
+            if target.is_some_and(|e| e.special == Special::Negotiable) {
                 button(
                     list,
                     f,
-                    format!("Use {}", it.name()),
-                    Some(&it.summary()),
-                    UiAct::Game(Action::Combat(CombatAction::UseItem { item: i })),
+                    "Parley",
+                    Some("FOC vs DR12: it leaves peacefully"),
+                    UiAct::Game(Action::Combat(CombatAction::Parley {
+                        target: ctx.ui.target,
+                    })),
                     BtnKind::Normal,
                     true,
                 );
             }
         }
-        if target.is_some_and(|e| e.special == Special::Negotiable) {
-            button(
-                list,
-                f,
-                "Parley",
-                Some("FOC vs DR12: it leaves peacefully"),
-                UiAct::Game(Action::Combat(CombatAction::Parley {
-                    target: ctx.ui.target,
-                })),
-                BtnKind::Normal,
-                true,
-            );
+        if tab == CombatTab::Sigils || !phone {
+            for (i, s) in &combat_chips {
+                let hint = if mute {
+                    "Jammed: sigils offline".to_string()
+                } else {
+                    format!(
+                        "FOC {:+} vs DR{}; fail: {} dmg & crumbles",
+                        hero.ability(gloam_core::stats::Ability::Focus),
+                        s.dr(),
+                        s.backlash()
+                    )
+                };
+                button(
+                    list,
+                    f,
+                    format!("Run {}", s.sigil.name()),
+                    Some(&hint),
+                    UiAct::Game(Action::Combat(CombatAction::Cast {
+                        chip: *i,
+                        target: ctx.ui.target,
+                    })),
+                    BtnKind::Normal,
+                    !mute,
+                );
+            }
         }
+        if tab == CombatTab::Items || !phone {
+            for (i, it) in &usable {
+                button(
+                    list,
+                    f,
+                    format!("Use {}", it.name()),
+                    Some(&it.summary()),
+                    UiAct::Game(Action::Combat(CombatAction::UseItem { item: *i })),
+                    BtnKind::Normal,
+                    true,
+                );
+            }
+        }
+    });
+    if !phone {
         button(
-            list,
+            p,
             f,
             "Escape",
             Some("Each hero REF DR12; failures take a hit"),
@@ -365,7 +533,7 @@ pub fn combat_actions(p: &mut ChildSpawnerCommands, ctx: &Ctx) {
             BtnKind::Danger,
             true,
         );
-    });
+    }
 }
 
 // ---- Scenes --------------------------------------------------------------------------------------
@@ -394,21 +562,46 @@ pub fn scene_view(
         SceneKind::Treasure => (Sprite::Icon("chest"), String::new()),
         SceneKind::Loot => (Sprite::Icon("bag"), String::new()),
     };
+    let phone = ctx.lay.phone();
     p.spawn(Node {
         flex_grow: 1.0,
         flex_basis: px(0),
+        min_height: px(0),
         padding: UiRect::all(px(10)),
         column_gap: px(12),
-        align_items: AlignItems::FlexStart,
-        ..row()
+        row_gap: px(8),
+        align_items: if phone {
+            AlignItems::Stretch
+        } else {
+            AlignItems::FlexStart
+        },
+        flex_direction: if phone {
+            FlexDirection::Column
+        } else {
+            FlexDirection::Row
+        },
+        ..default()
     })
     .with_children(|r| {
         let img = cache.get(images, sprite);
+        let art = if phone {
+            96.0
+        } else if ctx.lay.compact {
+            96.0
+        } else {
+            128.0
+        };
         r.spawn((
             ImageNode::new(img),
             Node {
-                width: px(128),
-                height: px(128),
+                width: px(art),
+                height: px(art),
+                flex_shrink: 0.0,
+                align_self: if phone {
+                    AlignSelf::Center
+                } else {
+                    AlignSelf::Auto
+                },
                 ..default()
             },
             BackgroundColor(PANEL),
@@ -418,16 +611,18 @@ pub fn scene_view(
             row_gap: px(5),
             flex_grow: 1.0,
             flex_basis: px(0),
-            height: percent(100),
+            min_height: px(0),
+            min_width: px(0),
             ..default()
         })
         .with_children(|c| {
             c.spawn(head(f, &title, HEAD + 3.0, INK));
-            c.spawn(text(f, &desc, BODY, SHADE));
-            if !info.is_empty() {
-                c.spawn(text(f, &info, SMALL + 1.0, GLOW));
-            }
+            // Description, notes and choices scroll together: long text never hides the choices.
             c.spawn(scroll_col()).with_children(|list| {
+                list.spawn(text(f, &desc, BODY, SHADE));
+                if !info.is_empty() {
+                    list.spawn(text(f, &info, SMALL + 1.0, GLOW));
+                }
                 for n in scene
                     .notes
                     .iter()
@@ -473,12 +668,64 @@ pub fn scene_view(
 
 // ---- Shop ----------------------------------------------------------------------------------------
 
+/// "vs <equipped>: +1.5 dmg" style comparison of a candidate item against the hero's gear.
+pub fn compare_item(hero: &gloam_core::hero::Hero, it: &Item) -> Option<String> {
+    fn avg(d: Dice) -> f32 {
+        d.count as f32 * (d.sides as f32 + 1.0) / 2.0 + d.bonus as f32
+    }
+    match &it.kind {
+        ItemKind::Weapon(w) => {
+            let cur = hero.weapons.iter().find_map(|x| match &x.kind {
+                ItemKind::Weapon(o) if o.reach == w.reach => Some(o),
+                _ => None,
+            })?;
+            let dd = avg(w.damage) - avg(cur.damage);
+            let dh = w.hit_bonus as i32 - cur.hit_bonus as i32;
+            Some(format!("vs {}: {:+.1} dmg, {:+} to hit", cur.name, dd, dh))
+        }
+        ItemKind::Armor { reduction, .. } => {
+            let cur = hero.armor.as_ref()?;
+            let ItemKind::Armor {
+                name,
+                reduction: r0,
+            } = &cur.kind
+            else {
+                return None;
+            };
+            Some(format!(
+                "vs {}: {:+.1} armor",
+                name,
+                avg(*reduction) - avg(*r0)
+            ))
+        }
+        _ => None,
+    }
+}
+
+fn confirm_sell(hero: usize, slot: InvSlot, it: &Item, price: u32) -> UiAct {
+    let act = UiAct::Game(Action::Sell { hero, slot });
+    let valuable = price >= 60
+        || matches!(
+            it.kind,
+            ItemKind::Weapon(_) | ItemKind::Armor { .. } | ItemKind::Chip(_) | ItemKind::Implant(_)
+        );
+    if valuable {
+        UiAct::Ask(
+            format!("Sell {} for {price} scrip?", it.name()),
+            Box::new(act),
+        )
+    } else {
+        act
+    }
+}
+
 pub fn shop_view(p: &mut ChildSpawnerCommands, ctx: &Ctx) {
     let Phase::Shop(shop) = &ctx.g.phase else {
         return;
     };
     let f = ctx.f;
     let g = ctx.g;
+    let phone = ctx.lay.phone();
     let buyer = ctx.ui.shop_hero.min(g.heroes.len().saturating_sub(1));
     let buyer = if g.heroes[buyer].alive {
         buyer
@@ -497,18 +744,27 @@ pub fn shop_view(p: &mut ChildSpawnerCommands, ctx: &Ctx) {
     p.spawn(Node {
         padding: UiRect::axes(px(10), px(6)),
         justify_content: JustifyContent::SpaceBetween,
+        flex_shrink: 0.0,
         ..row()
     })
     .with_children(|r| {
         r.spawn(head(f, title, HEAD + 2.0, INK));
         r.spawn(text(f, format!("Scrip: {}", g.scrip), BODY, GLOW));
     });
+    let selling = phone && ctx.ui.shop_tab == ShopTab::Sell && shop.buys;
     p.spawn(Node {
         padding: UiRect::axes(px(10), px(0)),
+        flex_wrap: FlexWrap::Wrap,
+        flex_shrink: 0.0,
         ..row()
     })
     .with_children(|r| {
-        r.spawn(text(f, "Buy for:", SMALL, SHADE));
+        r.spawn(text(
+            f,
+            if selling { "Sell from:" } else { "Buy for:" },
+            SMALL,
+            SHADE,
+        ));
         for (i, h) in g.heroes.iter().enumerate().filter(|(_, h)| h.alive) {
             button_sel(
                 r,
@@ -524,30 +780,68 @@ pub fn shop_view(p: &mut ChildSpawnerCommands, ctx: &Ctx) {
     });
     p.spawn((
         Node {
-            flex_wrap: FlexWrap::Wrap,
+            flex_wrap: if phone {
+                FlexWrap::NoWrap
+            } else {
+                FlexWrap::Wrap
+            },
+            flex_direction: if phone {
+                FlexDirection::Column
+            } else {
+                FlexDirection::Row
+            },
             column_gap: px(6),
             row_gap: px(6),
             padding: UiRect::all(px(10)),
             flex_grow: 1.0,
             flex_basis: px(0),
+            min_height: px(0),
             overflow: Overflow::scroll_y(),
-            ..row()
+            ..default()
         },
-        ScrollArea,
+        bevy::ui_widgets::ScrollArea,
     ))
     .with_children(|grid| {
+        if selling {
+            let hero = &g.heroes[buyer];
+            let mut any = false;
+            for (slot, it) in inventory(hero) {
+                any = true;
+                let price = it.value * shop.buy_rate / 100;
+                button(
+                    grid,
+                    f,
+                    format!("{} +{price}s", it.name()),
+                    Some(&it.summary()),
+                    confirm_sell(buyer, slot, it, price),
+                    BtnKind::Normal,
+                    true,
+                );
+            }
+            if !any {
+                grid.spawn(text(f, "Nothing to sell.", BODY, DIM));
+            }
+            return;
+        }
         for (i, it) in shop.stock.iter().enumerate() {
-            let room = it.slot() == Slot::Armor || g.heroes[buyer].has_room(it.slot());
+            let hero = &g.heroes[buyer];
+            let room = it.slot() == Slot::Armor || hero.has_room(it.slot());
             let afford = g.scrip >= it.value;
-            let hint = if !afford {
+            let mut hint = if !afford {
                 "Too expensive".to_string()
             } else if !room {
-                "No room".to_string()
+                "No room: sell or drop something first".to_string()
             } else {
                 it.summary()
             };
+            if afford
+                && room
+                && let Some(cmp) = compare_item(hero, it)
+            {
+                hint = format!("{hint}\n{cmp}");
+            }
             grid.spawn(Node {
-                width: px(250),
+                width: if phone { percent(100) } else { px(250) },
                 flex_direction: FlexDirection::Column,
                 ..default()
             })
@@ -567,6 +861,41 @@ pub fn shop_view(p: &mut ChildSpawnerCommands, ctx: &Ctx) {
             });
         }
     });
+}
+
+/// Phone: Buy/Sell tabs and the leave button under the list.
+pub fn shop_phone_bar(p: &mut ChildSpawnerCommands, ctx: &Ctx) {
+    let Phase::Shop(shop) = &ctx.g.phase else {
+        return;
+    };
+    let f = ctx.f;
+    if shop.buys {
+        segmented(
+            p,
+            f,
+            vec![
+                (
+                    "Buy".into(),
+                    UiAct::ShopTab(ShopTab::Buy),
+                    ctx.ui.shop_tab == ShopTab::Buy,
+                ),
+                (
+                    format!("Sell ({}%)", shop.buy_rate),
+                    UiAct::ShopTab(ShopTab::Sell),
+                    ctx.ui.shop_tab == ShopTab::Sell,
+                ),
+            ],
+        );
+    }
+    button(
+        p,
+        f,
+        "Leave the shop",
+        None,
+        UiAct::Game(Action::Continue),
+        BtnKind::Primary,
+        true,
+    );
 }
 
 pub fn shop_sell(p: &mut ChildSpawnerCommands, ctx: &Ctx) {
@@ -602,7 +931,7 @@ pub fn shop_sell(p: &mut ChildSpawnerCommands, ctx: &Ctx) {
                     f,
                     format!("{}: {} +{price}s", hero.name, it.name()),
                     None,
-                    UiAct::Game(Action::Sell { hero: h, slot }),
+                    confirm_sell(h, slot, it, price),
                     BtnKind::Quiet,
                     true,
                 );
@@ -661,7 +990,19 @@ pub fn message_view(p: &mut ChildSpawnerCommands, ctx: &Ctx, title: &str, body: 
                 ..default()
             },
         ));
-    });
+    })
+    .insert((
+        Node {
+            flex_direction: FlexDirection::Column,
+            align_items: AlignItems::Center,
+            padding: UiRect::all(px(16)),
+            row_gap: px(12),
+            flex_grow: 1.0,
+            overflow: Overflow::scroll_y(),
+            ..default()
+        },
+        ScrollArea,
+    ));
 }
 
 pub fn art_message_view(
@@ -688,9 +1029,10 @@ pub fn art_message_view(
         c.spawn((
             ImageNode::new(img),
             Node {
-                width: px(480),
-                height: px(270),
-                min_height: px(270),
+                width: percent(100),
+                max_width: px(480),
+                aspect_ratio: Some(16.0 / 9.0),
+                flex_shrink: 0.0,
                 border: UiRect::all(px(1)),
                 ..default()
             },
@@ -701,6 +1043,7 @@ pub fn art_message_view(
             text(ctx.f, body, BODY, INK),
             Node {
                 max_width: px(560),
+                width: percent(100),
                 ..default()
             },
         ));
@@ -744,6 +1087,7 @@ pub fn modal(
     cache: &mut SpriteCache,
     images: &mut Assets<Image>,
 ) {
+    let phone = ctx.lay.phone();
     root.spawn((
         Node {
             position_type: PositionType::Absolute,
@@ -751,6 +1095,7 @@ pub fn modal(
             height: percent(100),
             justify_content: JustifyContent::Center,
             align_items: AlignItems::Center,
+            padding: safe_padding(ctx.lay),
             ..default()
         },
         BackgroundColor(Color::srgba(0.0, 0.0, 0.0, 0.8)),
@@ -759,11 +1104,11 @@ pub fn modal(
     .with_children(|ov| {
         ov.spawn((
             Node {
-                width: percent(94),
-                height: percent(92),
+                width: if phone { percent(100) } else { percent(94) },
+                height: if phone { percent(100) } else { percent(92) },
                 flex_direction: FlexDirection::Column,
                 padding: UiRect::all(px(10)),
-                row_gap: px(6),
+                row_gap: px(8),
                 border: UiRect::all(px(1)),
                 align_items: AlignItems::Stretch,
                 ..default()
@@ -772,11 +1117,11 @@ pub fn modal(
             BorderColor::all(SHADE),
         ))
         .with_children(|m| match ctx.ui.modal {
-            Modal::Inventory => inventory_modal(m, ctx, cache, images),
+            Modal::Inventory | Modal::Crew => inventory_modal(m, ctx, cache, images),
             Modal::Log => {
                 header(m, ctx, "Chronicle");
                 m.spawn(scroll_col()).with_children(|l| {
-                    for line in visible_log(ctx, 400) {
+                    for line in visible_log(ctx, 400).into_iter().rev() {
                         l.spawn(text(ctx.f, &line.text, SMALL + 1.0, tone_color(line.tone)));
                     }
                 });
@@ -785,8 +1130,9 @@ pub fn modal(
                 header(m, ctx, "Paused");
                 m.spawn(Node {
                     flex_direction: FlexDirection::Column,
-                    row_gap: px(6),
-                    width: px(320),
+                    row_gap: px(8),
+                    width: percent(100),
+                    max_width: px(380),
                     align_self: AlignSelf::Center,
                     ..default()
                 })
@@ -838,15 +1184,26 @@ pub fn modal(
                             true,
                         );
                     }
+                    button(
+                        c,
+                        ctx.f,
+                        "Abandon expedition",
+                        Some("Ends this run and records it. Cannot be undone."),
+                        UiAct::Ask(
+                            "Abandon this expedition? The run is recorded and the save is deleted."
+                                .into(),
+                            Box::new(UiAct::Abandon),
+                        ),
+                        BtnKind::Danger,
+                        true,
+                    );
                 });
             }
             Modal::Settings => {
                 header(m, ctx, "Settings");
-                m.spawn(Node {
-                    align_self: AlignSelf::Center,
-                    ..default()
-                })
-                .with_children(|c| menu::settings_panel(c, ctx.f, ctx.settings));
+                m.spawn(scroll_col()).with_children(|c| {
+                    menu::settings_panel(c, ctx.f, ctx.settings);
+                });
             }
             Modal::Help => {
                 header(m, ctx, "How to play");
@@ -860,12 +1217,44 @@ pub fn modal(
 fn header(p: &mut ChildSpawnerCommands, ctx: &Ctx, title: &str) {
     p.spawn(Node {
         justify_content: JustifyContent::SpaceBetween,
+        flex_shrink: 0.0,
         ..row()
     })
     .with_children(|r| {
         r.spawn(head(ctx.f, title, HEAD + 3.0, INK));
         icon_button(r, ctx.f, "Close", UiAct::Modal(Modal::None), true);
     });
+}
+
+fn slot_kind(slot: InvSlot) -> &'static str {
+    match slot {
+        InvSlot::Weapon(_) => "Weapon",
+        InvSlot::Armor => "Armor",
+        InvSlot::Chip(_) => "Sigil chip",
+        InvSlot::Implant(_) => "Cyberware",
+        InvSlot::Pack(_) => "Item",
+    }
+}
+
+fn slot_state(slot: InvSlot) -> &'static str {
+    match slot {
+        InvSlot::Weapon(_) => " (wielded)",
+        InvSlot::Armor => " (worn)",
+        InvSlot::Chip(_) => " (loaded)",
+        InvSlot::Implant(_) => " (installed)",
+        InvSlot::Pack(_) => "",
+    }
+}
+
+fn passes(filter: InvFilter, slot: InvSlot) -> bool {
+    match filter {
+        InvFilter::All => true,
+        InvFilter::Weapons => matches!(slot, InvSlot::Weapon(_)),
+        InvFilter::Armor => matches!(slot, InvSlot::Armor),
+        InvFilter::Sigils => matches!(slot, InvSlot::Chip(_)),
+        InvFilter::Cyber => matches!(slot, InvSlot::Implant(_)),
+        InvFilter::Gear => matches!(slot, InvSlot::Pack(_)),
+    }
 }
 
 fn inventory_modal(
@@ -876,16 +1265,28 @@ fn inventory_modal(
 ) {
     let g = ctx.g;
     let f = ctx.f;
+    let phone = ctx.lay.phone();
     let hi = ctx.ui.inv_hero.min(g.heroes.len().saturating_sub(1));
     let hero = &g.heroes[hi];
     let in_combat = matches!(g.phase, Phase::Combat(_));
     let can_manage = !in_combat && hero.alive;
+    // Phone: Crew opens on the sheet, Bag on the items; the tab switches freely afterwards.
+    let tab = if phone { ctx.ui.inv_tab } else { InvTab::Items };
     m.spawn(Node {
         justify_content: JustifyContent::SpaceBetween,
+        align_items: AlignItems::FlexStart,
+        flex_shrink: 0.0,
         ..row()
     })
     .with_children(|r| {
-        r.spawn(row()).with_children(|tabs| {
+        r.spawn(Node {
+            flex_wrap: FlexWrap::Wrap,
+            column_gap: px(4),
+            row_gap: px(4),
+            flex_shrink: 1.0,
+            ..row()
+        })
+        .with_children(|tabs| {
             for (i, h) in g.heroes.iter().enumerate() {
                 button_sel(
                     tabs,
@@ -901,127 +1302,221 @@ fn inventory_modal(
         });
         icon_button(r, f, "Close", UiAct::Modal(Modal::None), true);
     });
+    if phone {
+        segmented(
+            m,
+            f,
+            vec![
+                (
+                    format!("Items {}", inventory(hero).len()),
+                    UiAct::InvTab(InvTab::Items),
+                    tab == InvTab::Items,
+                ),
+                (
+                    "Sheet".into(),
+                    UiAct::InvTab(InvTab::Sheet),
+                    tab == InvTab::Sheet,
+                ),
+            ],
+        );
+    }
     m.spawn(Node {
         flex_grow: 1.0,
         flex_basis: px(0),
+        min_height: px(0),
         column_gap: px(10),
         align_items: AlignItems::Stretch,
-        ..row()
+        flex_direction: if phone {
+            FlexDirection::Column
+        } else {
+            FlexDirection::Row
+        },
+        ..default()
     })
     .with_children(|body| {
-        // Left: character sheet
-        body.spawn(Node {
-            flex_direction: FlexDirection::Column,
-            width: px(270),
-            row_gap: px(3),
-            ..default()
-        })
-        .with_children(|c| {
-            c.spawn(row()).with_children(|r| {
-                let img = cache.get(
-                    images,
-                    Sprite::Hero(hero.appearance.seed, hero.archetype as u8),
-                );
-                r.spawn((
-                    ImageNode::new(img),
-                    Node {
-                        width: px(56),
-                        height: px(56),
-                        ..default()
-                    },
-                ));
-                r.spawn(col()).with_children(|cc| {
-                    cc.spawn(head(f, &hero.name, HEAD + 1.0, INK));
-                    cc.spawn(text(
-                        f,
-                        format!("Level {}  Kills {}", hero.level, hero.kills),
-                        SMALL,
-                        SHADE,
-                    ));
-                    cc.spawn(text(
-                        f,
-                        format!("HP {}/{}  Luck {}", hero.hp, hero.max_hp, hero.luck),
-                        BODY,
-                        INK,
-                    ));
-                });
-            });
-            for a in gloam_core::stats::Ability::ALL {
-                let base = hero.abilities.get(a);
-                let eff = hero.ability(a);
-                let extra = if eff != base as i32 {
-                    format!(" (now {eff:+})")
-                } else {
-                    String::new()
-                };
-                c.spawn(text(
+        if !phone || tab == InvTab::Sheet {
+            sheet_pane(body, ctx, cache, images, hi, phone);
+        }
+        if !phone || tab == InvTab::Items {
+            items_pane(body, ctx, cache, images, hi, can_manage, in_combat, phone);
+        }
+    });
+}
+
+fn sheet_pane(
+    body: &mut ChildSpawnerCommands,
+    ctx: &Ctx,
+    cache: &mut SpriteCache,
+    images: &mut Assets<Image>,
+    hi: usize,
+    phone: bool,
+) {
+    let g = ctx.g;
+    let f = ctx.f;
+    let hero = &g.heroes[hi];
+    let (mut node, scroll) = scroll_col();
+    if !phone {
+        node.flex_grow = 0.0;
+        node.flex_basis = auto();
+        node.width = px(270);
+    }
+    body.spawn((node, scroll)).with_children(|c| {
+        c.spawn(row()).with_children(|r| {
+            let img = cache.get(
+                images,
+                Sprite::Hero(hero.appearance.seed, hero.archetype as u8),
+            );
+            r.spawn((
+                ImageNode::new(img),
+                Node {
+                    width: px(if phone { 72 } else { 56 }),
+                    height: px(if phone { 72 } else { 56 }),
+                    flex_shrink: 0.0,
+                    ..default()
+                },
+            ));
+            r.spawn(col()).with_children(|cc| {
+                cc.spawn(head(f, &hero.name, HEAD + 1.0, INK));
+                cc.spawn(text(
                     f,
-                    format!("{} {:+}{extra}", a.name(), base),
+                    format!(
+                        "{}  Level {}  Kills {}",
+                        hero.archetype.name(),
+                        hero.level,
+                        hero.kills
+                    ),
+                    SMALL,
+                    SHADE,
+                ));
+                cc.spawn(text(
+                    f,
+                    format!("HP {}/{}  Luck {}", hero.hp, hero.max_hp, hero.luck),
                     BODY,
                     INK,
                 ));
-                c.spawn(text(f, format!("  {}", a.usage()), SMALL - 1.0, DIM));
-            }
-            for cond in &hero.conditions {
-                c.spawn(text(
-                    f,
-                    format!("{}: {}", cond.name(), cond.description()),
-                    SMALL,
-                    ACCENT_HI,
-                ));
-            }
-            let trophies = g.trophies.len();
-            if trophies > 0 {
-                let names: Vec<String> = g
-                    .trophies
-                    .iter()
-                    .take(8)
-                    .map(|t| match t {
-                        Trophy::Monster(id) => bestiary::monster(*id)
-                            .map(|m| m.name.to_string())
-                            .unwrap_or_default(),
-                        Trophy::Contact(id) => format!(
-                            "token of {}",
-                            gloam_core::scenario::get(gloam_core::scenario::Kind::Contact, *id)
-                                .name
-                        ),
-                    })
-                    .collect();
-                c.spawn(text(
-                    f,
-                    format!("Party trophies ({trophies}): {}", names.join(", ")),
-                    SMALL - 1.0,
-                    SHADE,
-                ));
-            }
+            });
         });
-        // Middle: items
-        body.spawn(scroll_col()).with_children(|list| {
-            let items = inventory(hero);
-            if items.is_empty() {
-                list.spawn(text(f, "Empty-handed.", BODY, DIM));
-            }
-            list.spawn(text(
+        for a in gloam_core::stats::Ability::ALL {
+            let base = hero.abilities.get(a);
+            let eff = hero.ability(a);
+            let extra = if eff != base as i32 {
+                format!(" (now {eff:+})")
+            } else {
+                String::new()
+            };
+            c.spawn(text(
                 f,
-                format!(
-                    "Weapons {}/2  Chips {}/3  Implants {}/2  Pack {}/8",
-                    hero.weapons.len(),
-                    hero.chips.len(),
-                    hero.implants.len(),
-                    hero.pack.len()
-                ),
+                format!("{} {:+}{extra}", a.name(), base),
+                BODY,
+                INK,
+            ));
+            c.spawn(text(f, format!("  {}", a.usage()), SMALL - 1.0, SHADE));
+        }
+        for cond in &hero.conditions {
+            c.spawn(text(
+                f,
+                format!("{}: {}", cond.name(), cond.description()),
                 SMALL,
+                ACCENT_HI,
+            ));
+        }
+        let trophies = g.trophies.len();
+        if trophies > 0 {
+            let names: Vec<String> = g
+                .trophies
+                .iter()
+                .take(8)
+                .map(|t| match t {
+                    Trophy::Monster(id) => bestiary::monster(*id)
+                        .map(|m| m.name.to_string())
+                        .unwrap_or_default(),
+                    Trophy::Contact(id) => format!(
+                        "token of {}",
+                        gloam_core::scenario::get(gloam_core::scenario::Kind::Contact, *id).name
+                    ),
+                })
+                .collect();
+            c.spawn(text(
+                f,
+                format!("Party trophies ({trophies}): {}", names.join(", ")),
+                SMALL - 1.0,
                 SHADE,
             ));
+        }
+    });
+}
+
+#[allow(clippy::too_many_arguments)]
+fn items_pane(
+    body: &mut ChildSpawnerCommands,
+    ctx: &Ctx,
+    cache: &mut SpriteCache,
+    images: &mut Assets<Image>,
+    hi: usize,
+    can_manage: bool,
+    in_combat: bool,
+    phone: bool,
+) {
+    let g = ctx.g;
+    let f = ctx.f;
+    let hero = &g.heroes[hi];
+    // Item list with filter chips.
+    body.spawn(Node {
+        flex_direction: FlexDirection::Column,
+        flex_grow: 1.0,
+        flex_basis: px(0),
+        min_height: px(0),
+        min_width: px(0),
+        row_gap: px(6),
+        ..default()
+    })
+    .with_children(|col_| {
+        col_.spawn(text(
+            f,
+            format!(
+                "Weapons {}/2  Chips {}/3  Implants {}/2  Pack {}/8",
+                hero.weapons.len(),
+                hero.chips.len(),
+                hero.implants.len(),
+                hero.pack.len()
+            ),
+            SMALL,
+            SHADE,
+        ));
+        segmented(
+            col_,
+            f,
+            [
+                ("All", InvFilter::All),
+                ("Wpn", InvFilter::Weapons),
+                ("Armor", InvFilter::Armor),
+                ("Sigil", InvFilter::Sigils),
+                ("Cyber", InvFilter::Cyber),
+                ("Gear", InvFilter::Gear),
+            ]
+            .into_iter()
+            .map(|(l, fl)| (l.to_string(), UiAct::InvFilter(fl), ctx.ui.inv_filter == fl))
+            .collect(),
+        );
+        col_.spawn(scroll_col()).with_children(|list| {
+            let items: Vec<_> = inventory(hero)
+                .into_iter()
+                .filter(|(slot, _)| passes(ctx.ui.inv_filter, *slot))
+                .collect();
+            if items.is_empty() {
+                list.spawn(text(f, "Nothing here.", BODY, DIM));
+            }
             for (slot, it) in items {
                 let sel = ctx.ui.inv_sel == Some(slot);
                 list.spawn(row()).with_children(|r| {
                     let ic = cache.get(images, Sprite::Icon(item_icon(it)));
+                    let isz = if phone { 32.0 } else { 24.0 };
                     r.spawn((
                         ImageNode::new(ic),
                         Node {
-                            width: px(24),
-                            height: px(24),
+                            width: px(isz),
+                            height: px(isz),
+                            flex_shrink: 0.0,
                             ..default()
                         },
                     ));
@@ -1033,16 +1528,15 @@ fn inventory_modal(
                         ..default()
                     })
                     .with_children(|w| {
-                        let tag = if slot == InvSlot::Armor {
-                            " (worn)"
-                        } else {
-                            ""
-                        };
                         button_sel(
                             w,
                             f,
-                            format!("{}{tag}", it.name()),
-                            Some(&it.summary()),
+                            format!("{}{}", it.name(), slot_state(slot)),
+                            Some(&if matches!(slot, InvSlot::Armor) {
+                                it.summary()
+                            } else {
+                                format!("{}: {}", slot_kind(slot), it.summary())
+                            }),
                             UiAct::InvSelect(if sel { None } else { Some(slot) }),
                             BtnKind::Quiet,
                             true,
@@ -1052,90 +1546,120 @@ fn inventory_modal(
                 });
             }
         });
-        // Right: actions for the selected item
-        body.spawn(Node {
-            flex_direction: FlexDirection::Column,
-            width: px(200),
-            row_gap: px(5),
-            ..default()
-        })
-        .with_children(|a| {
-            let Some(slot) = ctx.ui.inv_sel else {
-                a.spawn(text(
-                    f,
-                    if in_combat {
-                        "Items are used from the combat panel during a fight."
-                    } else {
-                        "Select an item to use, give or drop it."
-                    },
-                    SMALL,
-                    SHADE,
-                ));
-                return;
-            };
-            let Some(item) = g.item_at(hi, slot) else {
-                return;
-            };
-            a.spawn(head(f, item.name(), HEAD - 1.0, INK));
-            if let InvSlot::Pack(i) = slot {
-                let usable = matches!(
-                    item.kind,
-                    ItemKind::Potion(_)
-                        | ItemKind::NutrientBrick
-                        | ItemKind::FocusTab { .. }
-                        | ItemKind::Ghostcloak
-                );
-                if usable {
-                    button(
-                        a,
-                        f,
-                        "Use",
-                        None,
-                        UiAct::Game(Action::UseItem { hero: hi, item: i }),
-                        BtnKind::Primary,
-                        can_manage,
-                    );
-                }
-            }
-            if let (InvSlot::Chip(i), ItemKind::Chip(s)) = (slot, &item.kind)
-                && s.sigil == gloam_core::items::Sigil::LanternWard
-            {
+    });
+    // Detail / actions for the selected item (bottom sheet on phones, right column on desktop).
+    let mut node = Node {
+        flex_direction: FlexDirection::Column,
+        row_gap: px(5),
+        flex_shrink: 0.0,
+        ..default()
+    };
+    if phone {
+        node.max_height = px((ctx.lay.h * 0.42).max(160.0));
+        node.overflow = Overflow::scroll_y();
+        node.border = UiRect::top(px(1));
+        node.padding = UiRect::top(px(6));
+    } else {
+        node.width = px(210);
+    }
+    let mut e = body.spawn((node, BorderColor::all(DIM)));
+    if phone {
+        e.insert(bevy::ui_widgets::ScrollArea);
+    }
+    e.with_children(|a| {
+        let Some(slot) = ctx.ui.inv_sel else {
+            a.spawn(text(
+                f,
+                if in_combat {
+                    "Items are used from the combat panel during a fight."
+                } else {
+                    "Select an item to use, give or drop it."
+                },
+                SMALL,
+                SHADE,
+            ));
+            return;
+        };
+        let Some(item) = g.item_at(hi, slot) else {
+            return;
+        };
+        a.spawn(head(f, item.name(), HEAD - 1.0, INK));
+        a.spawn(text(
+            f,
+            format!("{} - worth {} scrip", slot_kind(slot), item.value),
+            SMALL,
+            GLOW,
+        ));
+        a.spawn(text(f, item.summary(), SMALL + 1.0, SHADE));
+        if let InvSlot::Pack(i) = slot {
+            let usable = matches!(
+                item.kind,
+                ItemKind::Potion(_)
+                    | ItemKind::NutrientBrick
+                    | ItemKind::FocusTab { .. }
+                    | ItemKind::Ghostcloak
+            );
+            if usable {
                 button(
                     a,
                     f,
-                    "Run now",
-                    Some("Ward against monsters"),
-                    UiAct::Game(Action::CastLight { hero: hi, chip: i }),
+                    "Use",
+                    if can_manage {
+                        None
+                    } else {
+                        Some("Not during combat or while down")
+                    },
+                    UiAct::Game(Action::UseItem { hero: hi, item: i }),
                     BtnKind::Primary,
-                    can_manage && matches!(g.phase, Phase::Exploring),
+                    can_manage,
                 );
             }
-            for (j, other) in g.heroes.iter().enumerate() {
-                if j != hi && other.alive {
-                    button(
-                        a,
-                        f,
-                        format!("Give to {}", other.name),
-                        None,
-                        UiAct::Game(Action::Give {
-                            hero: hi,
-                            slot,
-                            to: j,
-                        }),
-                        BtnKind::Normal,
-                        can_manage,
-                    );
-                }
-            }
+        }
+        if let (InvSlot::Chip(i), ItemKind::Chip(s)) = (slot, &item.kind)
+            && s.sigil == gloam_core::items::Sigil::LanternWard
+        {
             button(
                 a,
                 f,
-                "Drop",
-                Some("Left on this tile's floor"),
-                UiAct::Game(Action::Drop { hero: hi, slot }),
-                BtnKind::Danger,
-                can_manage,
+                "Run now",
+                Some("Ward against monsters"),
+                UiAct::Game(Action::CastLight { hero: hi, chip: i }),
+                BtnKind::Primary,
+                can_manage && matches!(g.phase, Phase::Exploring),
             );
-        });
+        }
+        for (j, other) in g.heroes.iter().enumerate() {
+            if j != hi && other.alive {
+                let cmp = compare_item(other, item);
+                button(
+                    a,
+                    f,
+                    format!("Give to {}", other.name),
+                    cmp.as_deref(),
+                    UiAct::Game(Action::Give {
+                        hero: hi,
+                        slot,
+                        to: j,
+                    }),
+                    BtnKind::Normal,
+                    can_manage,
+                );
+            }
+        }
+        button(
+            a,
+            f,
+            "Drop",
+            Some("Left on this tile's floor"),
+            UiAct::Ask(
+                format!(
+                    "Drop {} here? You can pick it up again from the floor.",
+                    item.name()
+                ),
+                Box::new(UiAct::Game(Action::Drop { hero: hi, slot })),
+            ),
+            BtnKind::Danger,
+            can_manage,
+        );
     });
 }

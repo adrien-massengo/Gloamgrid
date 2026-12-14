@@ -1,5 +1,30 @@
 # Changelog
 
+## 1.1.0 — Mobile & Polish Update
+**Mobile interface (the headline change)**
+- Adaptive layout system (`layout.rs`): portrait *Phone* layout (phones, portrait tablets, narrow windows) and
+  *Wide* layout (landscape/desktop) with a compact variant for landscape phones. Scale is derived from the real
+  window size; touch controls are at least 48 dp on phones; safe-area insets are respected.
+- Exploration: large pannable/zoomable map (drag to pan, pinch or wheel to zoom, recentre button, automatic
+  follow), tap-to-move along explored passages, big door hit areas, optional on-screen movement pad,
+  contextual action buttons and a bottom nav (Bag / Crew / Log / Menu) in thumb reach.
+- Combat: enemy cards with HP bars and target marker, tabbed action panel (Attack / Sigils / Items / Escape),
+  explanations for disabled actions, last-action feedback strip, hit flash and floating numbers.
+- Inventory: item cards with kind and equipped state, filters, detail sheet, equipment comparison in shops,
+  confirmation for drops, valuable sales and abandoning a run.
+- Character creation: step-by-step flow (crew & rules → each delver → review), archetype cards, on-screen
+  keyboard for names (random names kept), plus desktop typing.
+- Menus, settings, help, records and credits rebuilt for small screens; Android Back closes the topmost panel
+  and never exits or loses progress; portrait and landscape both supported.
+- Tap-vs-drag discrimination: scrolling, panning and pinching never trigger buttons.
+- Accessibility/comfort: separate text size, readable sans font option (Atkinson Hyperlegible), reduce motion,
+  screen-shake and flash toggles, fast combat, separate music/effects volume.
+**Presentation**: redrawn hero silhouettes per archetype, new Sentry Turret and Archivist Automaton, more varied
+contact portraits, status-effect icons, five sector music themes with crossfades, new UI/heal/crit sounds.
+**Saves**: format unchanged and 1.0.0 saves load (fixture test); saves keep a `.bak`, unreadable saves are
+preserved, not deleted.
+**Licensing**: source `MIT OR Apache-2.0`, creative content `CC BY 4.0`, name/logo reserved — see docs/LICENSING.md.
+
 ## 1.0.0
 First release of Gloamgrid: five sectors, 36 monsters, 10 bosses, 40 sites, 36 contacts, 77 items,
 six archetypes, implants, shield cells, two endings, procedural art and synthesized audio,

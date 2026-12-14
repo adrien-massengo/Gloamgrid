@@ -1,10 +1,14 @@
 //! In-game screen: layout, dungeon map, party panel, exploration controls, tips and FX.
 
+use crate::gesture::{MapArea, MapCam, MapLayer};
 use crate::gfx::{Sprite, SpriteCache};
+use crate::layout::Layout;
 use crate::persist::Settings;
 use crate::theme::*;
 use crate::ui::*;
 use crate::views;
+use crate::widgets::*;
+use bevy::picking::hover::Hovered;
 use bevy::prelude::*;
 use gloam_core::Game;
 use gloam_core::dungeon::{Dir, Exit, Pos, TileKind};
@@ -13,7 +17,6 @@ use gloam_core::game::{Action, Event, LogLine, PeekMethod, Phase, Tone, UnlockMe
 use gloam_core::items::{ItemKind, Sigil, WeaponSpecial};
 use std::collections::HashMap;
 
-const T: f32 = 96.0;
 const SIDE_W: f32 = 318.0;
 
 /// Entities that floating numbers attach to, recorded during a rebuild.
@@ -28,6 +31,7 @@ pub struct Ctx<'a> {
     pub g: &'a Game,
     pub ui: &'a Ui,
     pub settings: &'a Settings,
+    pub lay: &'a Layout,
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -40,6 +44,8 @@ pub fn rebuild_play(
     settings: Res<Settings>,
     mut cache: ResMut<SpriteCache>,
     mut images: ResMut<Assets<Image>>,
+    layout: Res<Layout>,
+    mut cam: ResMut<MapCam>,
 ) {
     if !ui.dirty {
         return;
@@ -49,6 +55,7 @@ pub fn rebuild_play(
     let Some(g) = session.game.as_ref() else {
         return;
     };
+    cam.follow(g.dungeon.depth, g.pos);
     // Contextual tip for the current situation (recomputed every rebuild).
     ui.tip = None;
     if settings.tips
@@ -64,18 +71,55 @@ pub fn rebuild_play(
         g,
         ui: &ui,
         settings: &settings,
+        lay: &layout,
     };
     let mut targets = FxTargets::default();
     commands.spawn(root_node()).with_children(|root| {
-        top_bar(root, &ctx);
         root.spawn(Node {
+            width: percent(100),
+            height: percent(100),
+            flex_direction: FlexDirection::Column,
+            padding: safe_padding(&layout),
+            ..default()
+        })
+        .with_children(|screen| {
+            top_bar(screen, &ctx);
+            if layout.phone() {
+                phone_body(screen, &ctx, &mut cache, &mut images, &mut targets, &cam);
+            } else {
+                wide_body(screen, &ctx, &mut cache, &mut images, &mut targets, &cam);
+            }
+        });
+        if ctx.ui.modal != Modal::None {
+            views::modal(root, &ctx, &mut cache, &mut images);
+        }
+        if let Some((msg, _)) = &ctx.ui.confirm {
+            confirm_dialog(root, ctx.f, ctx.lay, msg);
+        }
+    });
+    if !settings.reduce_motion && !settings.fast_combat {
+        spawn_fx(&mut commands, &fonts, &fx, &targets, &settings);
+    }
+}
+
+fn wide_body(
+    screen: &mut ChildSpawnerCommands,
+    ctx: &Ctx,
+    cache: &mut SpriteCache,
+    images: &mut Assets<Image>,
+    targets: &mut FxTargets,
+    cam: &MapCam,
+) {
+    let side_w = if ctx.lay.compact { 270.0 } else { SIDE_W };
+    screen
+        .spawn(Node {
             flex_grow: 1.0,
             flex_basis: px(0),
+            min_height: px(0),
             flex_direction: FlexDirection::Row,
             ..default()
         })
         .with_children(|body| {
-            // Main area
             body.spawn(Node {
                 flex_grow: 1.0,
                 flex_basis: px(0),
@@ -84,58 +128,16 @@ pub fn rebuild_play(
                 ..default()
             })
             .with_children(|main| {
-                if let Some((_, tip)) = &ctx.ui.tip {
-                    tip_banner(main, &ctx, tip);
+                if let Some((_, tip)) = &ctx.ui.tip
+                    && !(ctx.lay.compact && matches!(ctx.g.phase, Phase::Combat(_)))
+                {
+                    tip_banner(main, ctx, tip);
                 }
-                match &g.phase {
-                    Phase::Exploring => {
-                        map_view(main, &ctx, &mut cache, &mut images);
-                        log_strip(main, &ctx, 6);
-                    }
-                    Phase::Scene(_) => views::scene_view(main, &ctx, &mut cache, &mut images),
-                    Phase::Combat(_) => {
-                        views::combat_view(main, &ctx, &mut cache, &mut images, &mut targets)
-                    }
-                    Phase::Shop(_) => views::shop_view(main, &ctx),
-                    Phase::LevelUp(r) => {
-                        views::message_view(main, &ctx, "Level up!", &r.lines.join("\n\n"))
-                    }
-                    Phase::Victory => views::victory_view(main, &ctx, &mut cache, &mut images),
-                    Phase::GameOver => views::art_message_view(
-                        main,
-                        &ctx,
-                        &mut cache,
-                        &mut images,
-                        Sprite::Ending(3),
-                        "The crew has fallen",
-                        GAME_OVER,
-                    ),
-                    Phase::Ended(e) => match e {
-                        gloam_core::game::Ending::Severed => views::art_message_view(
-                            main,
-                            &ctx,
-                            &mut cache,
-                            &mut images,
-                            Sprite::Ending(1),
-                            "The Tap is severed",
-                            SEVERED,
-                        ),
-                        gloam_core::game::Ending::Claimed => views::art_message_view(
-                            main,
-                            &ctx,
-                            &mut cache,
-                            &mut images,
-                            Sprite::Ending(2),
-                            "The Heartwell is claimed",
-                            CLAIMED,
-                        ),
-                    },
-                }
+                phase_main(main, ctx, cache, images, targets, cam);
             });
-            // Side panel
             body.spawn((
                 Node {
-                    width: px(SIDE_W),
+                    width: px(side_w),
                     flex_direction: FlexDirection::Column,
                     padding: UiRect::all(px(6)),
                     row_gap: px(6),
@@ -147,124 +149,278 @@ pub fn rebuild_play(
                 BorderColor::all(DIM),
             ))
             .with_children(|side| {
-                party_panel(side, &ctx, &mut cache, &mut images, &mut targets);
-                match &g.phase {
-                    Phase::Exploring => explore_actions(side, &ctx),
-                    Phase::Combat(_) => views::combat_actions(side, &ctx),
-                    Phase::Shop(_) => views::shop_sell(side, &ctx),
-                    Phase::LevelUp(r) => {
-                        button(
-                            side,
-                            ctx.f,
-                            if r.then_shop {
-                                "To the outfitter"
-                            } else {
-                                "Continue"
-                            },
-                            None,
-                            UiAct::Game(Action::Continue),
-                            BtnKind::Primary,
-                            true,
-                        );
+                party_panel(side, ctx, cache, images, targets);
+                if matches!(ctx.g.phase, Phase::Exploring) {
+                    if ctx.lay.compact {
+                        explore_context(side, ctx, false);
+                    } else {
+                        explore_actions(side, ctx);
                     }
-                    Phase::Victory => {
-                        button(
-                            side,
-                            ctx.f,
-                            "Keep exploring",
-                            Some("Stay in this dungeon. The stairs down remain open."),
-                            UiAct::Game(Action::Continue),
-                            BtnKind::Normal,
-                            true,
-                        );
-                        button(
-                            side,
-                            ctx.f,
-                            "Descend deeper",
-                            Some("A new, harder dungeon awaits."),
-                            UiAct::Game(Action::Descend),
-                            BtnKind::Primary,
-                            true,
-                        );
-                    }
-                    Phase::GameOver => {
-                        button(
-                            side,
-                            ctx.f,
-                            "Send a new adventurer",
-                            Some("Same dungeon. Recover the gear of the fallen."),
-                            UiAct::Recruit,
-                            BtnKind::Primary,
-                            true,
-                        );
-                        button(
-                            side,
-                            ctx.f,
-                            "End the expedition",
-                            Some("Record this run and return to the menu."),
-                            UiAct::Abandon,
-                            BtnKind::Danger,
-                            true,
-                        );
-                    }
-                    Phase::Ended(_) => {
-                        button(
-                            side,
-                            ctx.f,
-                            "Return to the menu",
-                            None,
-                            UiAct::Abandon,
-                            BtnKind::Primary,
-                            true,
-                        );
-                    }
-                    Phase::Scene(_) => {}
+                } else {
+                    phase_actions(side, ctx);
                 }
             });
         });
-        if ctx.ui.modal != Modal::None {
-            views::modal(root, &ctx, &mut cache, &mut images);
+}
+
+/// Portrait layout: content on top, party strip and thumb-reach actions below.
+fn phone_body(
+    screen: &mut ChildSpawnerCommands,
+    ctx: &Ctx,
+    cache: &mut SpriteCache,
+    images: &mut Assets<Image>,
+    targets: &mut FxTargets,
+    cam: &MapCam,
+) {
+    let g = ctx.g;
+    screen
+        .spawn(Node {
+            flex_grow: 1.0,
+            flex_basis: px(0),
+            min_height: px(0),
+            flex_direction: FlexDirection::Column,
+            overflow: Overflow::clip(),
+            ..default()
+        })
+        .with_children(|main| {
+            if let Some((_, tip)) = &ctx.ui.tip
+                && !matches!(g.phase, Phase::Combat(_))
+            {
+                tip_banner(main, ctx, tip);
+            }
+            phase_main(main, ctx, cache, images, targets, cam);
+        });
+    // Party strip.
+    party_strip(screen, ctx, cache, images, targets);
+    // Bottom action area.
+    screen
+        .spawn((
+            Node {
+                flex_direction: FlexDirection::Column,
+                padding: UiRect::all(px(6)),
+                row_gap: px(6),
+                border: UiRect::top(px(1)),
+                flex_shrink: 0.0,
+                ..default()
+            },
+            BackgroundColor(PANEL),
+            BorderColor::all(DIM),
+        ))
+        .with_children(|bar| match &g.phase {
+            Phase::Exploring => {
+                explore_context(bar, ctx, true);
+                bar.spawn(Node {
+                    column_gap: px(6),
+                    ..row()
+                })
+                .with_children(|nav| {
+                    for (label, act) in [
+                        ("Bag", UiAct::Modal(Modal::Inventory)),
+                        ("Crew", UiAct::Modal(Modal::Crew)),
+                        ("Log", UiAct::Modal(Modal::Log)),
+                        ("Menu", UiAct::Modal(Modal::Pause)),
+                    ] {
+                        nav.spawn(Node {
+                            flex_grow: 1.0,
+                            flex_basis: px(0),
+                            min_width: px(0),
+                            flex_direction: FlexDirection::Column,
+                            ..default()
+                        })
+                        .with_children(|w| {
+                            button(w, ctx.f, label, None, act, BtnKind::Normal, true);
+                        });
+                    }
+                });
+            }
+            Phase::Combat(_) => views::combat_actions(bar, ctx),
+            Phase::Shop(_) => views::shop_phone_bar(bar, ctx),
+            _ => phase_actions(bar, ctx),
+        });
+}
+
+/// The phase-specific main content (map, combat, scene, ...).
+#[allow(clippy::too_many_arguments)]
+fn phase_main(
+    main: &mut ChildSpawnerCommands,
+    ctx: &Ctx,
+    cache: &mut SpriteCache,
+    images: &mut Assets<Image>,
+    targets: &mut FxTargets,
+    cam: &MapCam,
+) {
+    let g = ctx.g;
+    match &g.phase {
+        Phase::Exploring => {
+            map_view(main, ctx, cache, images, cam);
+            if !ctx.lay.phone() {
+                log_strip(main, ctx, if ctx.lay.compact { 3 } else { 6 });
+            }
         }
-    });
-    if !settings.reduce_motion {
-        spawn_fx(&mut commands, &fonts, &fx, &targets);
+        Phase::Scene(_) => views::scene_view(main, ctx, cache, images),
+        Phase::Combat(_) => views::combat_view(main, ctx, cache, images, targets),
+        Phase::Shop(_) => views::shop_view(main, ctx),
+        Phase::LevelUp(r) => views::message_view(main, ctx, "Level up!", &r.lines.join("\n\n")),
+        Phase::Victory => views::victory_view(main, ctx, cache, images),
+        Phase::GameOver => views::art_message_view(
+            main,
+            ctx,
+            cache,
+            images,
+            Sprite::Ending(3),
+            "The crew has fallen",
+            GAME_OVER,
+        ),
+        Phase::Ended(e) => match e {
+            gloam_core::game::Ending::Severed => views::art_message_view(
+                main,
+                ctx,
+                cache,
+                images,
+                Sprite::Ending(1),
+                "The Tap is severed",
+                SEVERED,
+            ),
+            gloam_core::game::Ending::Claimed => views::art_message_view(
+                main,
+                ctx,
+                cache,
+                images,
+                Sprite::Ending(2),
+                "The Heartwell is claimed",
+                CLAIMED,
+            ),
+        },
+    }
+}
+
+/// Phase-specific action buttons (wide layout side panel / phone action area).
+fn phase_actions(side: &mut ChildSpawnerCommands, ctx: &Ctx) {
+    let g = ctx.g;
+    match &g.phase {
+        Phase::Exploring => explore_actions(side, ctx),
+        Phase::Combat(_) => views::combat_actions(side, ctx),
+        Phase::Shop(_) => views::shop_sell(side, ctx),
+        Phase::LevelUp(r) => {
+            button(
+                side,
+                ctx.f,
+                if r.then_shop {
+                    "To the outfitter"
+                } else {
+                    "Continue"
+                },
+                None,
+                UiAct::Game(Action::Continue),
+                BtnKind::Primary,
+                true,
+            );
+        }
+        Phase::Victory => {
+            button(
+                side,
+                ctx.f,
+                "Keep exploring",
+                Some("Stay in this dungeon. The stairs down remain open."),
+                UiAct::Game(Action::Continue),
+                BtnKind::Normal,
+                true,
+            );
+            button(
+                side,
+                ctx.f,
+                "Descend deeper",
+                Some("A new, harder dungeon awaits."),
+                UiAct::Game(Action::Descend),
+                BtnKind::Primary,
+                true,
+            );
+        }
+        Phase::GameOver => {
+            button(
+                side,
+                ctx.f,
+                "Send a new adventurer",
+                Some("Same dungeon. Recover the gear of the fallen."),
+                UiAct::Recruit,
+                BtnKind::Primary,
+                true,
+            );
+            button(
+                side,
+                ctx.f,
+                "End the expedition",
+                Some("Record this run and return to the menu."),
+                UiAct::Abandon,
+                BtnKind::Danger,
+                true,
+            );
+        }
+        Phase::Ended(_) => {
+            button(
+                side,
+                ctx.f,
+                "Return to the menu",
+                None,
+                UiAct::Abandon,
+                BtnKind::Primary,
+                true,
+            );
+        }
+        Phase::Scene(_) => {}
     }
 }
 
 fn top_bar(p: &mut ChildSpawnerCommands, ctx: &Ctx) {
     let g = ctx.g;
+    let phone = ctx.lay.phone();
     p.spawn((
         Node {
             justify_content: JustifyContent::SpaceBetween,
             padding: UiRect::axes(px(8), px(3)),
             border: UiRect::bottom(px(1)),
+            flex_shrink: 0.0,
             ..row()
         },
         BackgroundColor(PANEL),
         BorderColor::all(DIM),
     ))
     .with_children(|r| {
-        r.spawn(row()).with_children(|l| {
+        r.spawn(Node {
+            flex_shrink: 1.0,
+            flex_wrap: FlexWrap::Wrap,
+            column_gap: px(10),
+            ..row()
+        })
+        .with_children(|l| {
             l.spawn(head(ctx.f, format!("Depth {}", g.dungeon.depth), HEAD, INK));
-            l.spawn(text(
-                ctx.f,
-                format!(
-                    "  Scrip {}   Explored {}   Kills {}",
-                    g.scrip,
-                    g.dungeon.tiles.len(),
-                    g.stats.kills
-                ),
-                BODY,
-                SHADE,
-            ));
+            l.spawn(text(ctx.f, format!("Scrip {}", g.scrip), BODY, GLOW));
+            if !phone {
+                l.spawn(text(
+                    ctx.f,
+                    format!(
+                        "Explored {}   Kills {}",
+                        g.dungeon.tiles.len(),
+                        g.stats.kills
+                    ),
+                    BODY,
+                    SHADE,
+                ));
+            }
             if g.dungeon.boss_defeated {
-                l.spawn(text(ctx.f, "   Boss slain", BODY, GLOW));
+                l.spawn(text(ctx.f, "Boss slain", BODY, GLOW));
             }
         });
         r.spawn(row()).with_children(|b| {
-            icon_button(b, ctx.f, "Bag", UiAct::Modal(Modal::Inventory), true);
-            icon_button(b, ctx.f, "Log", UiAct::Modal(Modal::Log), true);
-            icon_button(b, ctx.f, "Menu", UiAct::Modal(Modal::Pause), true);
+            if !phone {
+                icon_button(b, ctx.f, "Bag", UiAct::Modal(Modal::Inventory), true);
+                icon_button(b, ctx.f, "Log", UiAct::Modal(Modal::Log), true);
+            } else if !matches!(g.phase, Phase::Exploring) {
+                icon_button(b, ctx.f, "Log", UiAct::Modal(Modal::Log), true);
+            }
+            if !phone || !matches!(g.phase, Phase::Exploring) {
+                icon_button(b, ctx.f, "Menu", UiAct::Modal(Modal::Pause), true);
+            }
         });
     });
 }
@@ -357,38 +513,73 @@ fn encounter_icon(g: &Game, p: Pos, enc: &Encounter) -> Option<&'static str> {
     })
 }
 
+/// Tiles reachable from the party over explored passages (tap-to-move targets).
+fn reachable(g: &Game) -> std::collections::HashSet<Pos> {
+    let mut seen = std::collections::HashSet::from([g.pos]);
+    let mut queue = std::collections::VecDeque::from([g.pos]);
+    while let Some(p) = queue.pop_front() {
+        let Some(t) = g.dungeon.tile(p) else { continue };
+        for d in Dir::ALL {
+            let n = p.step(d);
+            if t.exit(d) == Exit::Open && g.dungeon.tiles.contains_key(&n) && seen.insert(n) {
+                queue.push_back(n);
+            }
+        }
+    }
+    seen
+}
+
 fn map_view(
     p: &mut ChildSpawnerCommands,
     ctx: &Ctx,
     cache: &mut SpriteCache,
     images: &mut Assets<Image>,
+    cam: &MapCam,
 ) {
     let g = ctx.g;
     let here = g.pos;
+    let phone = ctx.lay.phone();
+    let touch = ctx.lay.touch;
+    let t_size: f32 = if phone { 112.0 } else { 96.0 };
+    let reach = reachable(g);
+    let can_act = matches!(g.phase, Phase::Exploring);
     p.spawn((
         Node {
             flex_grow: 1.0,
             flex_basis: px(0),
+            min_height: px(0),
             overflow: Overflow::clip(),
             ..default()
         },
         BackgroundColor(BG),
+        MapArea,
+        Hovered::default(),
     ))
     .with_children(|area| {
-        // Zero-size anchor at the centre; tiles are offset from the party's tile.
-        area.spawn(Node {
-            position_type: PositionType::Absolute,
-            left: percent(50),
-            top: percent(50),
-            width: px(0),
-            height: px(0),
-            ..default()
-        })
+        // Zero-size anchor at the centre; tiles are offset from the party's tile. Pan/zoom is
+        // applied to this node by `gesture::apply_map_cam` without rebuilding the screen.
+        area.spawn((
+            Node {
+                position_type: PositionType::Absolute,
+                left: percent(50),
+                top: percent(50),
+                width: px(0),
+                height: px(0),
+                ..default()
+            },
+            UiTransform {
+                translation: Val2::px(cam.pan.x, cam.pan.y),
+                scale: Vec2::splat(cam.zoom),
+                ..default()
+            },
+            MapLayer,
+        ))
         .with_children(|anchor| {
+            let t = t_size;
             for (pos, tile) in &g.dungeon.tiles {
-                let dx = (pos.x - here.x) as f32 * T;
-                let dy = (pos.y - here.y) as f32 * T;
-                if dx.abs() > T * 6.0 || dy.abs() > T * 4.0 {
+                let dx = (pos.x - here.x) as f32 * t;
+                let dy = (pos.y - here.y) as f32 * t;
+                if dx.abs() > t * 14.0 || dy.abs() > t * 14.0 {
                     continue;
                 }
                 let kind = match tile.kind {
@@ -411,64 +602,86 @@ fn map_view(
                 } else if *pos != here && !tile.visited {
                     node.color = Color::srgba(1.0, 1.0, 1.0, 0.6);
                 }
-                // Adjacent connected tiles are tappable to move there.
-                let step = Dir::ALL.into_iter().find(|d| {
-                    here.step(*d) == *pos
-                        && g.dungeon
-                            .tile(here)
-                            .is_some_and(|h| h.exit(*d) == Exit::Open)
-                });
+                // Any explored tile connected by passages is tappable: tap-to-move.
                 let mut e = anchor.spawn((
                     node,
                     Node {
                         position_type: PositionType::Absolute,
-                        left: px(dx - T / 2.0),
-                        top: px(dy - T / 2.0),
-                        width: px(T),
-                        height: px(T),
+                        left: px(dx - t / 2.0),
+                        top: px(dy - t / 2.0),
+                        width: px(t),
+                        height: px(t),
                         ..default()
                     },
                 ));
-                if let Some(d) = step {
-                    e.insert((bevy::ui_widgets::Button, UiAct::Game(Action::Move(d))));
+                if can_act && *pos != here && reach.contains(pos) {
+                    e.insert((bevy::ui_widgets::Button, UiAct::GoTo(*pos)));
                 }
                 if let Some(icon) = encounter_icon(g, *pos, &tile.encounter) {
                     let ic = cache.get(images, Sprite::Icon(icon));
-                    anchor.spawn((
-                        ImageNode::new(ic).with_color(if icon == "boss" || icon == "skull" {
-                            ACCENT_HI
-                        } else {
-                            INK
-                        }),
-                        Node {
-                            position_type: PositionType::Absolute,
-                            left: px(dx + T / 2.0 - 26.0),
-                            top: px(dy - T / 2.0 + 4.0),
-                            width: px(22),
-                            height: px(22),
-                            ..default()
-                        },
-                    ));
+                    let danger = icon == "boss" || icon == "skull";
+                    let sz = if touch { 30.0 } else { 24.0 };
+                    anchor
+                        .spawn((
+                            Node {
+                                position_type: PositionType::Absolute,
+                                left: px(dx + t / 2.0 - sz - 4.0),
+                                top: px(dy - t / 2.0 + 4.0),
+                                width: px(sz),
+                                height: px(sz),
+                                padding: UiRect::all(px(2)),
+                                border: UiRect::all(px(1)),
+                                border_radius: BorderRadius::all(px(sz)),
+                                ..default()
+                            },
+                            BackgroundColor(Color::srgba(0.02, 0.02, 0.06, 0.85)),
+                            BorderColor::all(if danger { ACCENT_HI } else { GLOW }),
+                        ))
+                        .with_child((
+                            ImageNode::new(ic).with_color(if danger { ACCENT_HI } else { INK }),
+                            Node {
+                                width: percent(100),
+                                height: percent(100),
+                                ..default()
+                            },
+                        ));
                 }
                 // Doors to the unknown.
                 for d in Dir::ALL {
                     if let Exit::Door { locked } = tile.exit(d) {
                         let (ox, oy) = d.delta();
-                        let cx = dx + ox as f32 * T / 2.0;
-                        let cy = dy + oy as f32 * T / 2.0;
+                        let cx = dx + ox as f32 * t / 2.0;
+                        let cy = dy + oy as f32 * t / 2.0;
                         let ic = cache.get(images, Sprite::Door(locked));
+                        let dsz = if touch { 34.0 } else { 26.0 };
+                        let hit = if *pos == here && !locked && can_act {
+                            // Generous invisible hit area around the door sprite.
+                            if touch { 58.0 } else { 40.0 }
+                        } else {
+                            dsz
+                        };
                         let mut e = anchor.spawn((
-                            ImageNode::new(ic),
                             Node {
                                 position_type: PositionType::Absolute,
-                                left: px(cx - 13.0),
-                                top: px(cy - 13.0),
-                                width: px(26),
-                                height: px(26),
+                                left: px(cx - hit / 2.0),
+                                top: px(cy - hit / 2.0),
+                                width: px(hit),
+                                height: px(hit),
+                                justify_content: JustifyContent::Center,
+                                align_items: AlignItems::Center,
+                                ..default()
+                            },
+                            BackgroundColor(Color::NONE),
+                        ));
+                        e.with_child((
+                            ImageNode::new(ic),
+                            Node {
+                                width: px(dsz),
+                                height: px(dsz),
                                 ..default()
                             },
                         ));
-                        if *pos == here && !locked {
+                        if *pos == here && !locked && can_act {
                             e.insert((bevy::ui_widgets::Button, UiAct::Game(Action::Move(d))));
                         }
                     }
@@ -480,19 +693,149 @@ fn map_view(
                 images,
                 Sprite::Hero(leader.appearance.seed, leader.archetype as u8),
             );
-            anchor.spawn((
-                ImageNode::new(img),
-                Node {
-                    position_type: PositionType::Absolute,
-                    left: px(-20),
-                    top: px(-22),
-                    width: px(40),
-                    height: px(40),
-                    ..default()
-                },
-            ));
+            let ms = if touch { 56.0 } else { 44.0 };
+            anchor
+                .spawn((
+                    Node {
+                        position_type: PositionType::Absolute,
+                        left: px(-ms / 2.0),
+                        top: px(-ms / 2.0 - 2.0),
+                        width: px(ms),
+                        height: px(ms),
+                        border: UiRect::all(px(2)),
+                        border_radius: BorderRadius::all(px(ms)),
+                        ..default()
+                    },
+                    BackgroundColor(Color::srgba(0.02, 0.08, 0.14, 0.7)),
+                    BorderColor::all(CYAN),
+                ))
+                .with_child((
+                    ImageNode::new(img),
+                    Node {
+                        width: percent(100),
+                        height: percent(100),
+                        ..default()
+                    },
+                ));
         });
+        map_overlays(area, ctx);
     });
+}
+
+/// Zoom/recentre buttons, the optional movement pad and a short log, floating over the map.
+fn map_overlays(area: &mut ChildSpawnerCommands, ctx: &Ctx) {
+    let f = ctx.f;
+    let g = ctx.g;
+    let phone = ctx.lay.phone();
+    // Zoom column (top right).
+    area.spawn(Node {
+        position_type: PositionType::Absolute,
+        right: px(6),
+        top: px(6),
+        flex_direction: FlexDirection::Column,
+        row_gap: px(4),
+        ..default()
+    })
+    .with_children(|c| {
+        icon_button(c, f, "+", UiAct::MapZoom(1.25), true);
+        icon_button(c, f, "-", UiAct::MapZoom(0.8), true);
+        icon_button(c, f, "Ctr", UiAct::MapRecenter, true);
+    });
+    // Last log lines (bottom left), non-interactive.
+    let lines = if phone { visible_log(ctx, 2) } else { vec![] };
+    if !lines.is_empty() {
+        area.spawn((
+            Node {
+                position_type: PositionType::Absolute,
+                left: px(6),
+                bottom: px(6),
+                max_width: if phone && ctx.settings.dpad {
+                    percent(54)
+                } else {
+                    percent(70)
+                },
+                flex_direction: FlexDirection::Column,
+                padding: UiRect::all(px(4)),
+                ..default()
+            },
+            BackgroundColor(Color::srgba(0.02, 0.02, 0.06, 0.78)),
+            Pickable::IGNORE,
+        ))
+        .with_children(|l| {
+            for line in lines {
+                l.spawn((
+                    text(f, &line.text, SMALL, tone_color(line.tone)),
+                    Pickable::IGNORE,
+                ));
+            }
+        });
+    }
+    // Movement pad (bottom right).
+    if (phone || ctx.lay.compact) && ctx.settings.dpad && matches!(g.phase, Phase::Exploring) {
+        let Some(tile) = g.dungeon.tile(g.pos) else {
+            return;
+        };
+        area.spawn((Node {
+            position_type: PositionType::Absolute,
+            right: px(6),
+            bottom: px(6),
+            display: Display::Grid,
+            grid_template_columns: vec![GridTrack::px(52.0); 3],
+            grid_template_rows: vec![GridTrack::px(52.0); 2],
+            column_gap: px(4),
+            row_gap: px(4),
+            ..default()
+        },))
+            .with_children(|grid| {
+                let mut cell = |d: Option<(Dir, &str)>| {
+                    let Some((d, label)) = d else {
+                        grid.spawn(Node::default());
+                        return;
+                    };
+                    let exit = tile.exit(d);
+                    let ok = !matches!(exit, Exit::Wall | Exit::Door { locked: true });
+                    let danger = g
+                        .dungeon
+                        .tile(g.pos.step(d))
+                        .is_some_and(|t| t.encounter.is_hostile());
+                    grid.spawn(Node {
+                        width: px(52),
+                        height: px(52),
+                        flex_direction: FlexDirection::Column,
+                        ..default()
+                    })
+                    .with_children(|w| {
+                        let e = button(
+                            w,
+                            f,
+                            label,
+                            None,
+                            UiAct::Game(Action::Move(d)),
+                            if danger {
+                                BtnKind::Danger
+                            } else {
+                                BtnKind::Normal
+                            },
+                            ok,
+                        );
+                        w.commands().entity(e).insert(Node {
+                            width: percent(100),
+                            height: percent(100),
+                            justify_content: JustifyContent::Center,
+                            align_items: AlignItems::Center,
+                            border: UiRect::all(px(1)),
+                            ..default()
+                        });
+                    });
+                };
+                cell(None);
+                cell(Some((Dir::N, "N")));
+                cell(None);
+                cell(Some((Dir::W, "W")));
+                cell(Some((Dir::S, "S")));
+                cell(Some((Dir::E, "E")));
+            });
+    }
 }
 
 // ---- Party panel -------------------------------------------------------------------------------
@@ -584,15 +927,17 @@ fn party_panel(
                     } else {
                         format!("Luck {}", h.luck)
                     };
-                    c.spawn(text(
-                        ctx.f,
-                        format!(
-                            "BRN{:+} REF{:+} FOC{:+} GRT{:+}  {luck}",
-                            a.brawn, a.reflex, a.focus, a.grit
-                        ),
-                        SMALL - 1.0,
-                        SHADE,
-                    ));
+                    if !ctx.lay.compact {
+                        c.spawn(text(
+                            ctx.f,
+                            format!(
+                                "BRN{:+} REF{:+} FOC{:+} GRT{:+}  {luck}",
+                                a.brawn, a.reflex, a.focus, a.grit
+                            ),
+                            SMALL - 1.0,
+                            SHADE,
+                        ));
+                    }
                     if !h.conditions.is_empty() {
                         let cs: Vec<String> = h.conditions.iter().map(|c| c.name()).collect();
                         c.spawn(text(ctx.f, cs.join(", "), SMALL - 1.0, ACCENT_HI));
@@ -620,6 +965,147 @@ fn party_panel(
             INK,
         ));
     }
+}
+
+/// Compact horizontal party strip for the phone layout: one card per hero, HP always visible.
+fn party_strip(
+    p: &mut ChildSpawnerCommands,
+    ctx: &Ctx,
+    cache: &mut SpriteCache,
+    images: &mut Assets<Image>,
+    targets: &mut FxTargets,
+) {
+    let g = ctx.g;
+    let f = ctx.f;
+    let active = match &g.phase {
+        Phase::Combat(c) => match c.turn {
+            gloam_core::combat::Turn::Hero(h) => Some(h),
+            _ => None,
+        },
+        _ => None,
+    };
+    let leader = g.leader_index();
+    let multi = g.heroes.iter().filter(|x| x.alive).count() > 1;
+    p.spawn(Node {
+        column_gap: px(4),
+        padding: UiRect::axes(px(4), px(4)),
+        flex_shrink: 0.0,
+        ..row()
+    })
+    .with_children(|strip| {
+        for (i, h) in g.heroes.iter().enumerate() {
+            let highlight = if active.is_some() {
+                active == Some(i)
+            } else {
+                leader == i
+            };
+            let mut e = strip.spawn((
+                Node {
+                    flex_grow: 1.0,
+                    flex_basis: px(0),
+                    min_width: px(0),
+                    flex_direction: FlexDirection::Column,
+                    padding: UiRect::all(px(4)),
+                    row_gap: px(2),
+                    border: UiRect::all(px(if highlight { 2.0 } else { 1.0 })),
+                    ..default()
+                },
+                BackgroundColor(if h.alive { PANEL_HI } else { BG }),
+                BorderColor::all(if highlight { GLOW } else { DIM }),
+            ));
+            if h.alive && active.is_none() && multi {
+                e.insert((
+                    bevy::ui_widgets::Button,
+                    UiAct::Game(Action::SelectLeader(i)),
+                ));
+            }
+            targets.heroes.insert(i, e.id());
+            e.with_children(|card| {
+                card.spawn(Node {
+                    column_gap: px(4),
+                    ..row()
+                })
+                .with_children(|top| {
+                    let img = cache.get(images, Sprite::Hero(h.appearance.seed, h.archetype as u8));
+                    top.spawn((
+                        ImageNode::new(img).with_color(if h.alive { Color::WHITE } else { DIM }),
+                        Node {
+                            width: px(30),
+                            height: px(30),
+                            flex_shrink: 0.0,
+                            ..default()
+                        },
+                    ));
+                    top.spawn(Node {
+                        flex_direction: FlexDirection::Column,
+                        min_width: px(0),
+                        overflow: Overflow::clip(),
+                        ..default()
+                    })
+                    .with_children(|n| {
+                        n.spawn(head(
+                            f,
+                            &h.name,
+                            HEAD - 3.0,
+                            if h.alive { INK } else { DIM },
+                        ));
+                        n.spawn(text(
+                            f,
+                            if h.alive {
+                                format!("Lv{}  Luck {}", h.level, h.luck)
+                            } else {
+                                "DEAD".into()
+                            },
+                            SMALL - 2.0,
+                            if h.alive { SHADE } else { ACCENT },
+                        ));
+                    });
+                });
+                if h.alive {
+                    hp_bar_fluid(card, f, h.hp, h.max_hp);
+                    if !h.conditions.is_empty() {
+                        let cs: Vec<String> = h.conditions.iter().map(|c| c.name()).collect();
+                        card.spawn(text(f, cs.join(", "), SMALL - 3.0, ACCENT_HI));
+                    }
+                }
+            });
+        }
+    });
+}
+
+/// HP bar that fills its parent's width, with the numbers over it.
+pub fn hp_bar_fluid(p: &mut ChildSpawnerCommands, f: &Fonts, hp: i32, max: i32) {
+    let frac = (hp.max(0) as f32 / max.max(1) as f32).clamp(0.0, 1.0);
+    p.spawn((
+        Node {
+            width: percent(100),
+            height: px(16),
+            border: UiRect::all(px(1)),
+            align_items: AlignItems::Center,
+            justify_content: JustifyContent::Center,
+            ..default()
+        },
+        BorderColor::all(SHADE),
+        BackgroundColor(BG),
+    ))
+    .with_children(|b| {
+        b.spawn((
+            Node {
+                position_type: PositionType::Absolute,
+                left: px(0),
+                top: px(0),
+                width: percent(frac * 100.0),
+                height: percent(100),
+                ..default()
+            },
+            BackgroundColor(if frac <= 0.34 {
+                ACCENT
+            } else {
+                Color::srgb(0.1, 0.55, 0.45)
+            }),
+        ));
+        b.spawn(text(f, format!("{hp}/{max}"), SMALL - 2.0, INK));
+    });
 }
 
 pub fn hp_bar(p: &mut ChildSpawnerCommands, f: &Fonts, hp: i32, max: i32, width: f32) {
@@ -655,6 +1141,7 @@ fn explore_actions(p: &mut ChildSpawnerCommands, ctx: &Ctx) {
         return;
     };
     let f = ctx.f;
+    let _ = tile;
     p.spawn(head(f, "Move", HEAD - 2.0, SHADE));
     // Direction cross.
     p.spawn(Node {
@@ -731,7 +1218,36 @@ fn explore_actions(p: &mut ChildSpawnerCommands, ctx: &Ctx) {
         cell(grid, None);
     });
 
-    p.spawn((Node { flex_direction: FlexDirection::Column, row_gap: px(4), flex_grow: 1.0, overflow: Overflow::scroll_y(), ..default() }, bevy::ui_widgets::ScrollArea))
+    explore_context(p, ctx, false);
+}
+
+/// Context actions for the current chamber: interact, search, locked doors, peek, descend.
+/// `fixed` = phone bottom bar (height-limited scroll area that takes no space when empty).
+fn explore_context(p: &mut ChildSpawnerCommands, ctx: &Ctx, fixed: bool) {
+    let g = ctx.g;
+    let Some(tile) = g.dungeon.tile(g.pos) else {
+        return;
+    };
+    let f = ctx.f;
+    let node = if fixed {
+        Node {
+            flex_direction: FlexDirection::Column,
+            row_gap: px(6),
+            max_height: px((ctx.lay.h * 0.3).max(120.0)),
+            flex_shrink: 1.0,
+            overflow: Overflow::scroll_y(),
+            ..default()
+        }
+    } else {
+        Node {
+            flex_direction: FlexDirection::Column,
+            row_gap: px(4),
+            flex_grow: 1.0,
+            overflow: Overflow::scroll_y(),
+            ..default()
+        }
+    };
+    p.spawn((node, bevy::ui_widgets::ScrollArea))
         .with_children(|list| {
             // Interactions in this tile.
             if let Some(kind) = g.interaction_here() {
@@ -860,12 +1376,38 @@ pub struct Floater {
     delay: f32,
 }
 
+/// Brief red wash when the crew is hurt (skipped with "reduce flashes").
+#[derive(Component)]
+pub struct Flash {
+    t: f32,
+}
+
 #[derive(Component)]
 pub struct Shake {
     t: f32,
 }
 
-fn spawn_fx(commands: &mut Commands, fonts: &Fonts, fx: &[Event], targets: &FxTargets) {
+fn spawn_fx(
+    commands: &mut Commands,
+    fonts: &Fonts,
+    fx: &[Event],
+    targets: &FxTargets,
+    settings: &Settings,
+) {
+    if !settings.reduce_flash && fx.iter().any(|e| matches!(e, Event::HeroHurt { .. })) {
+        commands.spawn((
+            Node {
+                position_type: PositionType::Absolute,
+                width: percent(100),
+                height: percent(100),
+                ..default()
+            },
+            BackgroundColor(Color::srgba(0.85, 0.1, 0.25, 0.22)),
+            Pickable::IGNORE,
+            GlobalZIndex(40),
+            Flash { t: 0.0 },
+        ));
+    }
     let mut n = 0.0;
     for e in fx {
         let (target, label, color) = match e {
@@ -897,7 +1439,7 @@ fn spawn_fx(commands: &mut Commands, fonts: &Fonts, fx: &[Event], targets: &FxTa
             text(fonts, label, TITLE, color.with_alpha(0.0)),
             GlobalZIndex(50),
         ));
-        if matches!(e, Event::HeroHurt { .. } | Event::EnemyHurt { .. }) {
+        if settings.screen_shake && matches!(e, Event::HeroHurt { .. } | Event::EnemyHurt { .. }) {
             commands.entity(target).insert(Shake { t: -delay });
         }
     }
@@ -908,8 +1450,16 @@ pub fn animate_fx(
     mut commands: Commands,
     mut floaters: Query<(Entity, &mut Floater, &mut Node, &mut TextColor), Without<Shake>>,
     mut shakes: Query<(Entity, &mut Shake, &mut UiTransform)>,
+    mut flashes: Query<(Entity, &mut Flash, &mut BackgroundColor)>,
 ) {
     let dt = time.delta_secs();
+    for (e, mut fl, mut bg) in &mut flashes {
+        fl.t += dt;
+        bg.0 = bg.0.with_alpha((0.22 * (1.0 - fl.t / 0.28)).max(0.0));
+        if fl.t > 0.28 {
+            commands.entity(e).despawn();
+        }
+    }
     for (e, mut f, mut node, mut color) in &mut floaters {
         f.t += dt;
         let t = f.t - f.delay;

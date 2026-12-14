@@ -22,6 +22,10 @@ pub fn data_dir() -> PathBuf {
     }
     #[cfg(not(target_os = "android"))]
     {
+        // Test/dev override so automated runs never touch a player's real saves.
+        if let Some(p) = std::env::var_os("GLOAMGRID_DATA_DIR") {
+            return PathBuf::from(p);
+        }
         let base = std::env::var_os("APPDATA")
             .or_else(|| std::env::var_os("XDG_DATA_HOME"))
             .map(PathBuf::from)
@@ -49,30 +53,63 @@ fn read_file(name: &str) -> Option<String> {
     std::fs::read_to_string(data_dir().join(name)).ok()
 }
 
+/// Save the expedition. The previous good save is kept as `expedition.json.bak` so a crash or a
+/// bad write never costs more than the last action.
 pub fn save_game(game: &Game) {
     match game.to_save() {
-        Ok(s) => write_file(SAVE_FILE, &s),
+        Ok(s) => {
+            let path = data_dir().join(SAVE_FILE);
+            if path.exists() {
+                let _ = std::fs::copy(&path, data_dir().join(format!("{SAVE_FILE}.bak")));
+            }
+            write_file(SAVE_FILE, &s)
+        }
         Err(e) => warn!("save failed: {e}"),
     }
 }
 
+/// Load the expedition; falls back to the backup if the main file is unreadable. An unreadable
+/// file is never deleted: it is moved aside as `expedition.unreadable.json` for recovery.
 pub fn load_game() -> Option<Game> {
-    let data = read_file(SAVE_FILE)?;
-    match Game::from_save(&data) {
-        Ok(g) => Some(g),
-        Err(e) => {
-            warn!("ignoring unreadable save: {e}");
-            None
+    for name in [SAVE_FILE.to_string(), format!("{SAVE_FILE}.bak")] {
+        let Some(data) = read_file(&name) else {
+            continue;
+        };
+        match Game::from_save(&data) {
+            Ok(g) => return Some(g),
+            Err(e) => {
+                warn!("unreadable save {name}: {e}");
+                if name == SAVE_FILE {
+                    let dir = data_dir();
+                    let _ = std::fs::copy(dir.join(&name), dir.join("expedition.unreadable.json"));
+                }
+            }
         }
     }
+    None
 }
 
 pub fn has_save() -> bool {
     data_dir().join(SAVE_FILE).exists()
 }
 
+/// One-line description of the saved expedition for the Continue button.
+pub fn save_summary() -> Option<String> {
+    let g = load_game()?;
+    let names: Vec<String> = g.heroes.iter().map(|h| h.name.clone()).collect();
+    let best = g.heroes.iter().map(|h| h.level).max().unwrap_or(1);
+    Some(format!(
+        "{} - depth {}, level {}",
+        names.join(", "),
+        g.dungeon.depth,
+        best
+    ))
+}
+
 pub fn delete_save() {
-    let _ = std::fs::remove_file(data_dir().join(SAVE_FILE));
+    let dir = data_dir();
+    let _ = std::fs::remove_file(dir.join(SAVE_FILE));
+    let _ = std::fs::remove_file(dir.join(format!("{SAVE_FILE}.bak")));
 }
 
 #[derive(Resource, Clone, Serialize, Deserialize)]
@@ -87,6 +124,18 @@ pub struct Settings {
     pub show_rolls: bool,
     pub tips: bool,
     pub seen_tips: Vec<String>,
+    /// Text size multiplier (separate from the interface scale).
+    pub text_scale: f32,
+    /// Readable sans font for body text.
+    pub readable_font: bool,
+    /// Screen shake on hits (also off when `reduce_motion`).
+    pub screen_shake: bool,
+    /// No flashes or full-screen colour pulses.
+    pub reduce_flash: bool,
+    /// On-screen movement pad on the touch layout.
+    pub dpad: bool,
+    /// Skip combat floaters/animations.
+    pub fast_combat: bool,
 }
 
 impl Default for Settings {
@@ -100,6 +149,12 @@ impl Default for Settings {
             show_rolls: true,
             tips: true,
             seen_tips: vec![],
+            text_scale: 1.0,
+            readable_font: cfg!(target_os = "android"),
+            screen_shake: true,
+            reduce_flash: false,
+            dpad: true,
+            fast_combat: false,
         }
     }
 }

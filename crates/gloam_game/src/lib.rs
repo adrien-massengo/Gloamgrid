@@ -4,7 +4,9 @@
 
 mod autopilot;
 mod create;
+mod gesture;
 mod gfx;
+mod layout;
 mod menu;
 mod persist;
 mod play;
@@ -12,6 +14,7 @@ mod sound;
 mod theme;
 mod ui;
 mod views;
+mod widgets;
 
 use bevy::prelude::*;
 use bevy::window::WindowResolution;
@@ -35,10 +38,10 @@ pub fn main() {
                 .set(WindowPlugin {
                     primary_window: Some(Window {
                         title: "Gloamgrid".into(),
-                        resolution: WindowResolution::new(1280, 720),
+                        resolution: dev_window_size().unwrap_or(WindowResolution::new(1280, 720)),
                         resize_constraints: bevy::window::WindowResizeConstraints {
-                            min_width: 640.0,
-                            min_height: 360.0,
+                            min_width: 320.0,
+                            min_height: 320.0,
                             ..default()
                         },
                         mode,
@@ -60,6 +63,14 @@ pub fn main() {
         .add_systems(Startup, (theme::load_fonts, spawn_camera))
         .add_systems(Update, play::animate_fx)
         .run();
+}
+
+/// Developer aid: `GLOAMGRID_WINDOW=390x844` opens the desktop window at a phone's logical size,
+/// used for responsive-layout screenshots (not an Android runtime test).
+fn dev_window_size() -> Option<WindowResolution> {
+    let v = std::env::var("GLOAMGRID_WINDOW").ok()?;
+    let (w, h) = v.split_once('x')?;
+    Some(WindowResolution::new(w.parse().ok()?, h.parse().ok()?))
 }
 
 fn spawn_camera(mut commands: Commands) {

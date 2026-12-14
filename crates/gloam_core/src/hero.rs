@@ -214,21 +214,21 @@ impl Hero {
                 Some(armor("Plate vest", 4, 70)),
                 vec![],
                 vec![],
-                vec![],
+                vec![healing(4, 30)],
             ),
             Archetype::Gunhand => (
-                vec![ranged("Rivet pistol", 6, 30), melee("Shiv", 4, true, 10)],
+                vec![ranged("Rivet pistol", 8, 30), melee("Shiv", 4, true, 10)],
                 Some(armor("Padded coat", 2, 50)),
                 vec![],
                 vec![],
-                vec![],
+                vec![healing(4, 30)],
             ),
             Archetype::Threadwright => (
                 vec![melee("Arc rod", 4, false, 10)],
-                None,
+                Some(armor("Padded coat", 2, 50)),
                 vec![chip(Sigil::Fluxspike, 40), chip(Sigil::ArcLash, 20)],
                 vec![],
-                vec![],
+                vec![healing(4, 30)],
             ),
             Archetype::Rigger => (
                 vec![ranged("Scrap pistol", 6, 20)],
@@ -238,6 +238,7 @@ impl Hero {
                 vec![
                     Item::new(ItemKind::BypassRig, 10),
                     Item::new(ItemKind::ScoutDrone, 30),
+                    healing(4, 30),
                 ],
             ),
             Archetype::Mender => (
@@ -249,12 +250,13 @@ impl Hero {
             ),
             Archetype::Shade => (
                 vec![melee("Whisper knife", 6, true, 30)],
-                None,
+                Some(armor("Padded coat", 2, 50)),
                 vec![],
                 vec![],
                 vec![
                     Item::new(ItemKind::PhaseSoles, 35),
                     Item::new(ItemKind::BypassRig, 10),
+                    healing(4, 30),
                 ],
             ),
         };

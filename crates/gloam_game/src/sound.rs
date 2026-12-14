@@ -32,13 +32,22 @@ impl Audio {
 #[derive(Component)]
 struct MusicPlayer;
 
+/// Crossfade state (seconds elapsed) for music players being faded in or out.
+#[derive(Component)]
+enum Fade {
+    In(f32),
+    Out(f32),
+}
+
+const FADE_SECS: f32 = 0.9;
+
 pub struct SoundPlugin;
 
 impl Plugin for SoundPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<Audio>()
             .add_systems(Startup, start_synthesis)
-            .add_systems(Update, (receive_bank, drive_audio).chain());
+            .add_systems(Update, (receive_bank, drive_audio, fade_music).chain());
     }
 }
 
@@ -81,7 +90,7 @@ fn drive_audio(
     mut commands: Commands,
     mut audio: ResMut<Audio>,
     settings: Res<Settings>,
-    mut music_q: Query<(Entity, &mut AudioSink), With<MusicPlayer>>,
+    mut music_q: Query<(Entity, &mut AudioSink), (With<MusicPlayer>, Without<Fade>)>,
 ) {
     let queue = std::mem::take(&mut audio.queue);
     if settings.sfx > 0.01 {
@@ -99,16 +108,20 @@ fn drive_audio(
     }
     if audio.want != audio.playing && !audio.music.is_empty() {
         for (e, _) in &music_q {
-            commands.entity(e).despawn();
+            commands
+                .entity(e)
+                .remove::<MusicPlayer>()
+                .insert(Fade::Out(0.0));
         }
         if let Some(t) = audio.want
             && let Some(h) = audio.music.get(&t)
         {
             commands.spawn((
                 MusicPlayer,
+                Fade::In(0.0),
                 AudioPlayer(h.clone()),
                 PlaybackSettings {
-                    volume: Volume::Linear(settings.music),
+                    volume: Volume::Linear(0.0),
                     ..PlaybackSettings::LOOP
                 },
             ));
@@ -119,6 +132,35 @@ fn drive_audio(
     if settings.is_changed() {
         for (_, mut sink) in &mut music_q {
             sink.set_volume(Volume::Linear(settings.music));
+        }
+    }
+}
+
+fn fade_music(
+    time: Res<Time>,
+    settings: Res<Settings>,
+    mut commands: Commands,
+    mut q: Query<(Entity, &mut Fade, &mut AudioSink)>,
+) {
+    let dt = time.delta_secs();
+    for (e, mut fade, mut sink) in &mut q {
+        match &mut *fade {
+            Fade::In(t) => {
+                *t += dt;
+                let k = (*t / FADE_SECS).clamp(0.0, 1.0);
+                sink.set_volume(Volume::Linear(settings.music * k));
+                if k >= 1.0 {
+                    commands.entity(e).remove::<Fade>();
+                }
+            }
+            Fade::Out(t) => {
+                *t += dt;
+                let k = 1.0 - (*t / FADE_SECS).clamp(0.0, 1.0);
+                sink.set_volume(Volume::Linear(settings.music * k));
+                if k <= 0.0 {
+                    commands.entity(e).despawn();
+                }
+            }
         }
     }
 }

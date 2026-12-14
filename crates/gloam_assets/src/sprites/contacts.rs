@@ -6,7 +6,7 @@
 //! added last. Fully deterministic: variation comes only from the id or the hero seed.
 use super::canvas::{
     ACID_RAMP, CYAN_RAMP, Cv, FLESH_RAMP, GOLD_RAMP, MAGENTA_RAMP, NONE, PALE, RUST_RAMP,
-    STEEL_RAMP, VIOLET_RAMP, dth, hash, hash2, lit, s,
+    STEEL_RAMP, VIOLET_RAMP, bay, dth, hash, hash2, lit, s,
 };
 use crate::Bitmap;
 use crate::pal::*;
@@ -288,6 +288,46 @@ fn fist(cv: &mut Cv) {
 
 // ---------- contacts ----------
 
+/// Jaw and cranium shapes. Each faction leans on a few of these so the busts differ in outline.
+#[derive(Clone, Copy)]
+enum Jaw {
+    Oval,
+    Long,
+    Broad,
+    Square,
+    Small,
+}
+
+/// Draw the bare head for a jaw shape. Features still use `HEAD` positions.
+fn jaw(cv: &mut Cv, j: Jaw, sk: [u8; 3]) {
+    match j {
+        Jaw::Oval => head(cv, HEAD, sk),
+        Jaw::Long => cv.ballr(16.0, 11.5, 4.7, 7.2, sk, N),
+        Jaw::Broad => cv.ballr(16.0, 12.5, 6.4, 6.0, sk, N),
+        Jaw::Small => cv.ballr(16.0, 12.5, 5.0, 5.6, sk, N),
+        Jaw::Square => cv.shape(
+            &move |x: f32, y: f32| {
+                ((x - 16.0) / 5.8).powi(2) + ((y - 11.5) / 6.4).powi(2) <= 1.0
+                    || (x >= 10.2 && x <= 21.8 && y >= 11.5 && y <= 16.5)
+            },
+            &lit(13.0, 8.0, 14.0, sk),
+            N,
+        ),
+    }
+}
+
+/// Peaked cap: a dome over the crown with a brim in front, both in one ramp.
+fn peak_cap(cv: &mut Cv, ramp: [u8; 3], brim: u8, dome_y: f32) {
+    cv.shape(
+        &move |x: f32, y: f32| {
+            ((x - 16.0) / 6.3).powi(2) + ((y - 12.0) / 6.3).powi(2) <= 1.0 && y < dome_y
+        },
+        &lit(13.0, 4.0, 9.0, ramp),
+        N,
+    );
+    cv.rect(10.0, dome_y - 0.5, 22.0, dome_y + 0.5, &s(brim), N);
+}
+
 /// 32x32 contact portrait for contact id 0..36 (wraps for out-of-range ids).
 pub fn contact(id: u8) -> Bitmap {
     let mut cv = Cv::new(SZ, SZ);
@@ -299,21 +339,23 @@ pub fn contact(id: u8) -> Bitmap {
 fn draw_contact(cv: &mut Cv, id: u8) {
     let h = HEAD;
     match id {
-        // 0 Pell Gorrow: Rustchoir scrap-peddler, rust cap, grin, sack on shoulder.
+        // 0 Pell Gorrow: Rustchoir scrap-peddler, broad face, rust peaked cap, goggles on the brow.
         0 => {
             torso(cv, STEEL_RAMP, 10.5);
             cv.tex(RUST, 9, 11, STEEL);
             cv.ballr(23.0, 21.5, 2.6, 2.6, RUST_RAMP, N);
             neck(cv, SK_LIGHT);
-            head(cv, h, SK_LIGHT);
-            hair_cap(cv, h, RUST_RAMP, 0.0);
-            cv.rect(h.cx - h.rx - 1.0, 9.0, h.cx + h.rx + 1.0, 10.0, &s(RUST), N);
+            jaw(cv, Jaw::Broad, SK_LIGHT);
+            peak_cap(cv, RUST_RAMP, RUST, 9.0);
+            cv.hline(11, 21, 7, STEEL);
+            cv.px(12, 7, CYAN);
+            cv.px(20, 7, CYAN);
             eyes(cv, h, AMBER);
             cv.hline(14, 18, 15, SHADE);
             cv.px(15, 15, BONE);
             cv.px(17, 15, BONE);
         }
-        // 1 Ysolde Marrowby: Concord quartermaster, bun, cyan collar, gold epaulettes.
+        // 1 Ysolde Marrowby: Concord quartermaster, oval face, steel bun, cyan collar, gold epaulettes.
         1 => {
             torso(cv, STEEL_RAMP, 11.0);
             cv.rect(14.0, 19.0, 18.0, 22.0, &s(CYAN), N);
@@ -321,18 +363,18 @@ fn draw_contact(cv: &mut Cv, id: u8) {
             cv.ballr(22.5, 22.0, 2.0, 1.5, GOLD_RAMP, N);
             cv.rect(15.0, 26.0, 17.0, 27.0, &s(GOLD), N);
             neck(cv, SK_DARK);
-            head(cv, h, SK_DARK);
+            jaw(cv, Jaw::Oval, SK_DARK);
             hair_cap(cv, h, STEEL_RAMP, 0.0);
             bun(cv, h, STEEL_RAMP);
             eyes(cv, h, VOID);
             mouth(cv, h, SHADE, 1);
         }
-        // 2 Oriel Eel: Pale Ledger smuggler, slicked violet hair, scarf over the mouth.
+        // 2 Oriel Eel: Pale Ledger smuggler, long face, slicked violet hair, scarf over the mouth.
         2 => {
             torso(cv, CLOTH, 11.0);
             collar_v(cv, PALE[1]);
             neck(cv, SK_LIGHT);
-            head(cv, h, SK_LIGHT);
+            jaw(cv, Jaw::Long, SK_LIGHT);
             hair_cap(cv, h, VIOLET_RAMP, 2.0);
             cv.shape(
                 &move |x: f32, y: f32| {
@@ -350,37 +392,30 @@ fn draw_contact(cv: &mut Cv, id: u8) {
             torso(cv, RUST_RAMP, 12.0);
             cv.vline(16, 19, 31, GOLD);
             neck(cv, SK_DARK);
-            head(cv, h, SK_DARK);
+            jaw(cv, Jaw::Oval, SK_DARK);
             hood(cv, h, RUST_RAMP, 5.0);
             cv.rect(14.0, 0.0, 18.0, 5.0, &lit(14.0, 1.0, 6.0, RUST_RAMP), N);
             cog(cv, 16.0, 3.0, 1.8, GOLD);
             eyes(cv, h, AMBER);
         }
-        // 4 Cadet Sorrel Vane: Concord cadet, peaked cyan cap, gold buttons.
+        // 4 Cadet Sorrel Vane: Concord cadet, small face, peaked cyan cap, gold buttons.
         4 => {
             torso(cv, CYAN_RAMP, 10.5);
             cv.px(16, 25, GOLD);
             cv.px(16, 28, GOLD);
             neck(cv, SK_LIGHT);
-            head(cv, h, SK_LIGHT);
+            jaw(cv, Jaw::Small, SK_LIGHT);
             hair_cap(cv, h, GOLD_RAMP, 0.0);
-            cv.shape(
-                &move |x: f32, y: f32| {
-                    ((x - 16.0) / 6.3).powi(2) + ((y - 12.0) / 6.3).powi(2) <= 1.0 && y < 10.5
-                },
-                &lit(13.0, 4.0, 9.0, CYAN_RAMP),
-                N,
-            );
-            cv.rect(10.0, 10.0, 22.0, 11.0, &s(CYAN_RAMP[0]), N);
+            peak_cap(cv, CYAN_RAMP, CYAN_RAMP[0], 10.5);
             eyes(cv, h, CYAN);
             mouth(cv, h, SHADE, 1);
         }
-        // 5 Ruth Brassbone: Rustchoir mercenary, brass jaw plate, cyber eye.
+        // 5 Ruth Brassbone: Rustchoir mercenary, square jaw, brass jaw plate, cyber eye.
         5 => {
             torso(cv, CLOTH, 11.0);
             cv.line(10.0, 20.0, 23.0, 31.0, GOLD);
             neck(cv, SK_DARK);
-            head(cv, h, SK_DARK);
+            jaw(cv, Jaw::Square, SK_DARK);
             hair_cap(cv, h, RUST_RAMP, 0.0);
             cv.shape(
                 &move |x: f32, y: f32| {
@@ -398,7 +433,7 @@ fn draw_contact(cv: &mut Cv, id: u8) {
             torso(cv, PALE, 11.0);
             collar_v(cv, VIOLET);
             neck(cv, SK_LIGHT);
-            head(cv, h, SK_LIGHT);
+            jaw(cv, Jaw::Oval, SK_LIGHT);
             cv.rect(12.0, 0.0, 20.0, 6.0, &lit(13.0, 1.0, 9.0, VIOLET_RAMP), N);
             cv.rect(8.0, 6.0, 24.0, 7.0, &lit(9.0, 6.0, 15.0, VIOLET_RAMP), N);
             eyes(cv, h, VOID);
@@ -412,7 +447,7 @@ fn draw_contact(cv: &mut Cv, id: u8) {
             torso(cv, RUST_RAMP, 11.5);
             cog(cv, 16.5, 22.0, 1.6, GOLD);
             neck(cv, SK_LIGHT);
-            head(cv, h, SK_LIGHT);
+            jaw(cv, Jaw::Oval, SK_LIGHT);
             hood(cv, h, PALE, 4.0);
             eyes(cv, h, VOID);
             mouth(cv, h, SHADE, 1);
@@ -423,7 +458,7 @@ fn draw_contact(cv: &mut Cv, id: u8) {
             cv.hline(7, 25, 20, VIOLET);
             fist(cv);
             neck(cv, SK_DARK);
-            head(cv, h, SK_DARK);
+            jaw(cv, Jaw::Broad, SK_DARK);
             cv.hline(13, 19, 10, VOID);
             cv.px(12, 8, BONE);
             eyes(cv, h, RED);
@@ -436,7 +471,7 @@ fn draw_contact(cv: &mut Cv, id: u8) {
             torso(cv, CLOTH, 11.0);
             cv.ballr(6.5, 21.0, 2.0, 2.0, ACID_RAMP, N);
             neck(cv, SK_LIGHT);
-            head(cv, h, SK_LIGHT);
+            jaw(cv, Jaw::Long, SK_LIGHT);
             hair_cap(cv, h, HAIR_GREEN, 1.0);
             for i in -2..=2 {
                 let x = h.cx + i as f32 * 2.5;
@@ -453,13 +488,13 @@ fn draw_contact(cv: &mut Cv, id: u8) {
             cv.hline(12, 20, 8, ACID);
             eyes(cv, h, ACID);
         }
-        // 10 Mother Alder Strand: Wickless brewer, wide hat, beard, acid flask, patchwork.
+        // 10 Mother Alder Strand: Wickless brewer, tall brewer's hat, beard, acid flask, patchwork.
         10 => {
             torso(cv, CLOTH, 11.5);
             cv.rect(7.0, 26.0, 11.0, 29.0, &s(RUST), N);
             cv.rect(20.0, 22.0, 24.0, 25.0, &s(VIOLET), N);
             neck(cv, SK_DARK);
-            head(cv, h, SK_DARK);
+            jaw(cv, Jaw::Broad, SK_DARK);
             hair_cap(cv, h, STEEL_RAMP, 0.0);
             cv.ell(16.0, 16.5, 3.0, 2.2, &lit(14.0, 15.0, 6.0, STEEL_RAMP), N);
             cv.rect(11.0, 0.0, 21.0, 5.0, &s(CLOTH[2]), N);
@@ -468,25 +503,25 @@ fn draw_contact(cv: &mut Cv, id: u8) {
             eyes(cv, h, VOID);
             vial(cv, 26, 20, ACID);
         }
-        // 11 Halvard Wire: Pale Ledger armourer, tufted hair, goggles, wire spool.
+        // 11 Halvard Wire: Pale Ledger armourer, spiky hair, goggles, wire spool.
         11 => {
             torso(cv, CLOTH, 11.0);
             cv.hline(8, 24, 25, SHADE);
             ring(cv, 25.0, 22.0, 3.0, 3.0, 1.0, STEEL);
             cv.line(9.0, 22.0, 22.0, 30.0, STEEL);
             neck(cv, SK_LIGHT);
-            head(cv, h, SK_LIGHT);
+            jaw(cv, Jaw::Oval, SK_LIGHT);
             hair_cap(cv, h, STEEL_RAMP, 0.0);
-            cv.px(12, 4, STEEL);
-            cv.px(15, 3, STEEL);
-            cv.px(19, 4, STEEL);
+            for x in [12.0, 15.5, 19.0] {
+                cv.poly(&[(x - 1.3, 5.0), (x, 1.0), (x + 1.3, 5.0)], &s(STEEL), N);
+            }
             glasses(cv, h, STEEL, ACID);
         }
-        // 12 Tallow the Listener: Hush defector, hood, lit candle, ear horn, magenta eye.
+        // 12 Tallow the Listener: Hush defector, long face, hood, lit candle, ear horn, magenta eye.
         12 => {
             torso(cv, CLOTH, 11.0);
             neck(cv, SK_PALE);
-            head(cv, h, SK_PALE);
+            jaw(cv, Jaw::Long, SK_PALE);
             hood(cv, h, STEEL_RAMP, 4.0);
             cv.rect(15.0, 1.0, 17.0, 4.0, &s(BONE), N);
             cv.px(16, 0, AMBER);
@@ -494,11 +529,11 @@ fn draw_contact(cv: &mut Cv, id: u8) {
             lens(cv, h.ex(-1), h.ey(), MAGENTA);
             cv.px(h.ex(1), h.ey(), VOID);
         }
-        // 13 Lamp-keeper Ondine Greywick: Wickless, grey hood, lantern held low.
+        // 13 Lamp-keeper Ondine Greywick: Wickless, small face, grey hood, lantern held low.
         13 => {
             torso(cv, CLOTH, 11.0);
             neck(cv, SK_LIGHT);
-            head(cv, h, SK_LIGHT);
+            jaw(cv, Jaw::Small, SK_LIGHT);
             hood(cv, h, STEEL_RAMP, 4.5);
             eyes(cv, h, ACID);
             cv.vline(4, 14, 15, STEEL);
@@ -525,20 +560,22 @@ fn draw_contact(cv: &mut Cv, id: u8) {
             torso(cv, STEEL_RAMP, 11.0);
             cv.rect(7.0, 24.0, 10.0, 26.0, &s(CYAN), N);
             neck(cv, SK_LIGHT);
-            head(cv, h, SK_LIGHT);
+            jaw(cv, Jaw::Oval, SK_LIGHT);
             hair_cap(cv, h, STEEL_RAMP, 0.0);
             glasses(cv, h, STEEL, CYAN);
             cv.vline(21, 8, 11, GOLD);
             mouth(cv, h, SHADE, 1);
             ledger(cv, 21, 21, 27, 28, PALE[1]);
         }
-        // 16 Clinic-keeper Sennet Vauk: Concord surgeon, mask, cyan lens eyes.
+        // 16 Clinic-keeper Sennet Vauk: Concord surgeon, cloth cap, mask, cyan lens eyes.
         16 => {
             torso(cv, PALE, 11.0);
             cv.rect(14.0, 19.0, 18.0, 20.0, &s(CYAN), N);
             neck(cv, SK_DARK);
-            head(cv, h, SK_DARK);
+            jaw(cv, Jaw::Long, SK_DARK);
             hair_cap(cv, h, CLOTH, 0.0);
+            cv.rect(11.0, 2.0, 21.0, 5.0, &lit(13.0, 3.0, 9.0, PALE), N);
+            cv.hline(11, 21, 5, SHADE);
             cv.shape(
                 &move |x: f32, y: f32| {
                     ((x - 16.0) / 4.6).powi(2) + ((y - 15.0) / 2.6).powi(2) <= 1.0
@@ -550,29 +587,29 @@ fn draw_contact(cv: &mut Cv, id: u8) {
             lens(cv, h.ex(1), h.ey(), CYAN);
             cv.px(16, 23, CYAN);
         }
-        // 17 Threadwitch Maud Harrowgate: Wickless fate-spinner, violet headscarf, thread lines.
+        // 17 Threadwitch Maud Harrowgate: Wickless fate-spinner, long violet hair, headscarf, threads.
         17 => {
             hair_long(cv, h, HAIR_VIOLET, 8.0);
             torso(cv, CLOTH, 10.5);
             neck(cv, SK_DARK);
-            head(cv, h, SK_DARK);
-            hood(cv, h, VIOLET_RAMP, 3.0);
+            jaw(cv, Jaw::Oval, SK_DARK);
+            hair_cap(cv, h, VIOLET_RAMP, 0.0);
+            cv.hline(10, 22, 8, VIOLET);
+            cv.ballr(23.0, 9.0, 1.6, 1.4, VIOLET_RAMP, N);
             eyes(cv, h, CYAN);
             cv.line(7.0, 22.0, 1.0, 14.0, VIOLET);
             cv.line(25.0, 22.0, 30.0, 12.0, CYAN);
             cv.line(9.0, 25.0, 2.0, 27.0, VIOLET);
             ring(cv, 4.0, 27.0, 2.0, 2.0, 1.0, CYAN);
         }
-        // 18 Apothecary Loom Vantrell: Concord pharmacist, tall cap, gold glasses, vial.
+        // 18 Apothecary Loom Vantrell: Concord pharmacist, long face, gold band, gold glasses, vial.
         18 => {
             torso(cv, PALE, 11.0);
             cv.vline(16, 22, 30, STEEL);
             neck(cv, SK_LIGHT);
-            head(cv, h, SK_LIGHT);
-            hair_cap(cv, h, STEEL_RAMP, 0.0);
-            cv.rect(12.0, 0.0, 20.0, 5.0, &s(PALE[0]), N);
-            cv.hline(12, 20, 4, GOLD);
-            cv.rect(8.0, 5.0, 24.0, 6.0, &s(PALE[0]), N);
+            jaw(cv, Jaw::Long, SK_LIGHT);
+            hair_cap(cv, h, STEEL_RAMP, 2.0);
+            cv.hline(11, 21, 8, GOLD);
             glasses(cv, h, GOLD, CYAN);
             mouth(cv, h, SHADE, 1);
             vial(cv, 25, 21, CYAN);
@@ -582,7 +619,7 @@ fn draw_contact(cv: &mut Cv, id: u8) {
             torso(cv, CLOTH, 11.0);
             collar_v(cv, PALE[1]);
             neck(cv, SK_LIGHT);
-            head(cv, h, SK_LIGHT);
+            jaw(cv, Jaw::Oval, SK_LIGHT);
             cv.shape(
                 &move |x: f32, y: f32| {
                     ((x - 16.0) / 5.0).powi(2) + ((y - 9.0) / 3.2).powi(2) <= 1.0 && y < 10.0
@@ -597,14 +634,13 @@ fn draw_contact(cv: &mut Cv, id: u8) {
             cv.line(24.0, 18.0, 27.0, 26.0, GOLD);
             cv.line(26.0, 18.0, 28.0, 26.0, GOLD);
         }
-        // 20 Auditor Hesper Coyle: Concord auditor, grey bun, cyan monocle, gold chain.
+        // 20 Auditor Hesper Coyle: Concord auditor, square jaw, grey side hair, cyan monocle, gold chain.
         20 => {
             torso(cv, STEEL_RAMP, 11.0);
             cv.rect(12.0, 18.0, 20.0, 21.0, &s(CYAN), N);
             neck(cv, SK_LIGHT);
-            head(cv, h, SK_LIGHT);
-            hair_cap(cv, h, STEEL_RAMP, 0.0);
-            bun(cv, h, STEEL_RAMP);
+            jaw(cv, Jaw::Square, SK_LIGHT);
+            hair_cap(cv, h, STEEL_RAMP, 3.0);
             cv.px(h.ex(-1), h.ey(), VOID);
             lens(cv, h.ex(1), h.ey(), CYAN);
             cv.line(19.0, 14.0, 22.0, 22.0, GOLD);
@@ -615,7 +651,7 @@ fn draw_contact(cv: &mut Cv, id: u8) {
             torso(cv, RUST_RAMP, 11.0);
             cv.line(23.0, 5.0, 25.0, 20.0, AMBER);
             neck(cv, SK_DARK);
-            head(cv, h, SK_DARK);
+            jaw(cv, Jaw::Oval, SK_DARK);
             hair_cap(cv, h, RUST_RAMP, 0.0);
             cv.ballr(16.0, 1.5, 4.0, 3.0, GOLD_RAMP, N);
             cv.hline(12, 20, 4, GOLD);
@@ -628,7 +664,7 @@ fn draw_contact(cv: &mut Cv, id: u8) {
             hair_long(cv, h, HAIR_DARK, 9.0);
             torso(cv, CLOTH, 11.0);
             neck(cv, SK_ASH);
-            head(cv, h, SK_ASH);
+            jaw(cv, Jaw::Oval, SK_ASH);
             hood(cv, h, VIOLET_RAMP, 5.0);
             eyes(cv, h, VIOLET);
             glyph(cv, 3, 8, VIOLET);
@@ -644,18 +680,18 @@ fn draw_contact(cv: &mut Cv, id: u8) {
             cv.hline(19, 24, 22, GOLD);
             cv.ballr(h.cx + h.rx + 0.5, h.cy - 2.0, 2.0, 3.0, STEEL_RAMP, N);
             neck(cv, SK_DARK);
-            head(cv, h, SK_DARK);
+            jaw(cv, Jaw::Oval, SK_DARK);
             hair_cap(cv, h, STEEL_RAMP, 0.0);
             cv.hline(11, 21, 9, AMBER);
             eyes(cv, h, AMBER);
             mouth(cv, h, VOID, 1);
         }
-        // 24 Corporal Teodor Mink: deserter, torn cap, eyepatch, scar.
+        // 24 Corporal Teodor Mink: deserter, long face, torn cap, eyepatch, scar.
         24 => {
             torso(cv, STEEL_RAMP, 11.0);
             cv.rect(19.0, 27.0, 23.0, 31.0, &s(0), N);
             neck(cv, SK_LIGHT);
-            head(cv, h, SK_LIGHT);
+            jaw(cv, Jaw::Long, SK_LIGHT);
             cv.shape(
                 &move |x: f32, y: f32| {
                     ((x - 16.0) / (h.rx + 0.8)).powi(2) + ((y - 12.0) / (h.ry + 0.8)).powi(2) <= 1.0
@@ -690,12 +726,12 @@ fn draw_contact(cv: &mut Cv, id: u8) {
             cv.px(16, 2, ACID);
             static_fx(cv, 25, 14);
         }
-        // 26 Ondra Pim: Concord ward, helmet with cyan visor, freckles.
+        // 26 Ondra Pim: Concord ward, small face, helmet with cyan visor, freckles.
         26 => {
             torso(cv, STEEL_RAMP, 10.5);
             cv.px(16, 25, GOLD);
             neck(cv, SK_LIGHT);
-            head(cv, h, SK_LIGHT);
+            jaw(cv, Jaw::Small, SK_LIGHT);
             helmet(cv, h, STEEL_RAMP, CYAN);
             cv.tex(RUST, 15, 26, SK_LIGHT[1]);
             mouth(cv, h, SHADE, 1);
@@ -708,7 +744,7 @@ fn draw_contact(cv: &mut Cv, id: u8) {
             cv.px(24, 23, MAGENTA);
             cv.px(25, 24, MAGENTA);
             neck(cv, SK_LIGHT);
-            head(cv, h, SK_LIGHT);
+            jaw(cv, Jaw::Oval, SK_LIGHT);
             hair_cap(cv, h, CLOTH, 2.0);
             lens(cv, h.ex(-1), h.ey(), MAGENTA);
             cv.px(h.ex(1), h.ey(), VOID);
@@ -732,7 +768,7 @@ fn draw_contact(cv: &mut Cv, id: u8) {
             cv.line(24.0, 27.0, 28.0, 17.0, GOLD);
             cv.ballr(28.0, 15.0, 1.5, 2.5, PALE, N);
             neck(cv, SK_PALE);
-            head(cv, h, SK_PALE);
+            jaw(cv, Jaw::Oval, SK_PALE);
             hair_cap(cv, h, STEEL_RAMP, 1.0);
             eyes(cv, h, VIOLET);
             mouth(cv, h, SHADE, 1);
@@ -744,21 +780,21 @@ fn draw_contact(cv: &mut Cv, id: u8) {
             cv.vline(27, 9, 31, RUST);
             lantern(cv, 27, 5, ACID);
             neck(cv, SK_DARK);
-            head(cv, h, SK_DARK);
+            jaw(cv, Jaw::Oval, SK_DARK);
             cv.ell(16.0, 8.5, 9.0, 1.6, &s(VIOLET), N);
             cv.rect(12.0, 4.0, 20.0, 8.0, &lit(13.0, 4.0, 9.0, VIOLET_RAMP), N);
             cv.hline(12, 20, 7, GOLD);
             eyes(cv, h, VOID);
             mouth(cv, h, SHADE, 1);
         }
-        // 30 Armourer Gunnar Scree: Rustchoir armourer, beard, leather apron, hammer.
+        // 30 Armourer Gunnar Scree: Rustchoir armourer, broad face, beard, leather apron, hammer.
         30 => {
             torso(cv, CLOTH, 12.0);
             cv.rect(9.0, 21.0, 23.0, 31.0, &lit(12.0, 22.0, 18.0, RUST_RAMP), N);
             cv.line(24.0, 20.0, 28.0, 30.0, SHADE);
             cv.rect(22.0, 14.0, 27.0, 17.0, &s(STEEL), N);
             neck(cv, SK_DARK);
-            head(cv, h, SK_DARK);
+            jaw(cv, Jaw::Broad, SK_DARK);
             hair_cap(cv, h, STEEL_RAMP, 0.0);
             cv.shape(
                 &move |x: f32, y: f32| {
@@ -769,14 +805,14 @@ fn draw_contact(cv: &mut Cv, id: u8) {
             );
             eyes(cv, h, AMBER);
         }
-        // 31 Sigil-binder Iris Teague: Wickless chip-binder, rimless lenses, circuit tattoo, chip card.
+        // 31 Sigil-binder Iris Teague: Wickless chip-binder, small face, rimless lenses, chip card.
         31 => {
             torso(cv, CLOTH, 11.0);
             collar_v(cv, VIOLET);
             cv.rect(23.0, 20.0, 28.0, 26.0, &s(VIOLET), N);
             cv.px(25, 22, MAGENTA);
             neck(cv, SK_LIGHT);
-            head(cv, h, SK_LIGHT);
+            jaw(cv, Jaw::Small, SK_LIGHT);
             hair_cap(cv, h, STEEL_RAMP, 0.0);
             lens(cv, h.ex(-1), h.ey(), CYAN);
             lens(cv, h.ex(1), h.ey(), CYAN);
@@ -785,13 +821,13 @@ fn draw_contact(cv: &mut Cv, id: u8) {
             cv.px(11, 16, CYAN);
             mouth(cv, h, SHADE, 1);
         }
-        // 32 Lumen-tapper Wexford Hale: Concord technician, head lamp, stubble, wrench.
+        // 32 Lumen-tapper Wexford Hale: Concord technician, cloth cap, head lamp, stubble, wrench.
         32 => {
             torso(cv, STEEL_RAMP, 11.0);
             cv.rect(8.0, 24.0, 24.0, 25.0, &s(GOLD), N);
             cv.line(24.0, 20.0, 28.0, 26.0, GOLD);
             neck(cv, SK_DARK);
-            head(cv, h, SK_DARK);
+            jaw(cv, Jaw::Oval, SK_DARK);
             hair_cap(cv, h, CLOTH, 0.0);
             cv.hline(10, 22, 9, STEEL);
             cv.rect(14.0, 8.0, 18.0, 9.0, &s(CYAN), N);
@@ -799,25 +835,34 @@ fn draw_contact(cv: &mut Cv, id: u8) {
             cv.tex(SHADE, 25, 33, SK_DARK[1]);
             mouth(cv, h, VOID, 1);
         }
-        // 33 Warden Corporal Brisk Adair: Concord warden, cyan visor helmet, gold pauldrons.
+        // 33 Warden Corporal Brisk Adair: Concord warden, square-jawed, cyan visor helmet, gold pauldrons.
         33 => {
             torso(cv, STEEL_RAMP, 12.0);
             cv.rect(10.0, 21.0, 22.0, 22.0, &s(CYAN), N);
             cv.ballr(7.0, 21.0, 3.5, 3.0, GOLD_RAMP, N);
             cv.ballr(25.0, 21.0, 3.5, 3.0, GOLD_RAMP, N);
             neck(cv, SK_LIGHT);
-            head(cv, h, SK_LIGHT);
+            jaw(cv, Jaw::Square, SK_LIGHT);
             helmet(cv, h, STEEL_RAMP, CYAN);
             cv.vline(16, 0, 4, STEEL);
             mouth(cv, h, VOID, 2);
         }
-        // 34 Penitent Hask: Rustchoir penitent, sackcloth hood, slit eyes, iron chain.
+        // 34 Penitent Hask: Rustchoir penitent, square jaw, shaved crown, iron collar, slit eyes.
         34 => {
             torso(cv, CLOTH, 11.0);
             ring(cv, 16.0, 21.0, 6.5, 3.0, 1.0, STEEL);
             neck(cv, SK_DARK);
-            head(cv, h, SK_DARK);
-            hood(cv, h, STEEL_RAMP, 4.5);
+            jaw(cv, Jaw::Square, SK_DARK);
+            cv.shape(
+                &move |x: f32, y: f32| {
+                    (x - 16.0).abs() > 4.2
+                        && y < 12.5
+                        && y > 4.0
+                        && ((x - 16.0) / 5.5).powi(2) + ((y - 12.0) / 6.5).powi(2) <= 1.0
+                },
+                &s(STEEL),
+                N,
+            );
             cv.px(h.ex(-1), h.ey(), AMBER);
             cv.px(h.ex(1), h.ey(), AMBER);
         }
@@ -837,7 +882,7 @@ fn draw_contact(cv: &mut Cv, id: u8) {
             cv.px(7, 0, MAGENTA);
             cv.px(25, 0, MAGENTA);
             neck(cv, SK_CORRUPT);
-            head(cv, h, SK_CORRUPT);
+            jaw(cv, Jaw::Oval, SK_CORRUPT);
             hood(cv, h, VIOLET_RAMP, 5.0);
             mask(cv, h, BONE, MAGENTA);
             cv.line(14.0, 10.0, 17.0, 14.0, SHADE);
@@ -849,10 +894,19 @@ fn draw_contact(cv: &mut Cv, id: u8) {
 // ---------- heroes ----------
 
 /// Dark trouser ramp shared by the hero legs and robes.
+/// Dark trouser ramp shared by the hero legs.
 const TROUSER: [u8; 3] = [4, 3, 2];
+/// The Delver head: larger than the contact busts so the face reads at 40px.
+const HERO_HEAD: Head = Head {
+    cx: 16.0,
+    cy: 10.0,
+    rx: 4.4,
+    ry: 4.8,
+};
 
 /// 32x32 Delver; the seed varies skin, hair, accent cloth, visor colour and scarf, the
 /// archetype (0..6) the silhouette: Bruiser, Gunhand, Threadwright, Rigger, Mender, Shade.
+/// Each class has its own headgear and held gear so the six read apart as silhouettes.
 pub fn hero(seed: u32, archetype: u8) -> Bitmap {
     let mut cv = Cv::new(SZ, SZ);
     let r = hash(seed ^ 0x1D1E_0000);
@@ -861,134 +915,184 @@ pub fn hero(seed: u32, archetype: u8) -> Bitmap {
     let accent = [VIOLET_RAMP, RUST_RAMP, CYAN_RAMP, ACID_RAMP][((r >> 8) % 4) as usize];
     let visor = [CYAN, ACID, AMBER, MAGENTA][((r >> 12) % 4) as usize];
     let scarf = [RED, GOLD, MAGENTA, CYAN][((r >> 16) % 4) as usize];
-    let h = Head {
-        cx: 16.0,
-        cy: 9.0,
-        rx: 4.0,
-        ry: 4.5,
-    };
+    let h = HERO_HEAD;
     match archetype % 6 {
-        // Bruiser: heavy steel plate, pauldrons, hammer over the shoulder.
+        // Bruiser: square steel plate, round pauldrons, cog-crested helmet, hammer on the shoulder.
         0 => {
-            cv.seg(23.0, 8.0, 26.0, 27.0, 0.6, &s(RUST), N);
-            cv.rect(21.0, 2.0, 28.0, 7.0, &lit(23.0, 3.0, 8.0, STEEL_RAMP), N);
-            hero_legs(&mut cv, STEEL_RAMP);
-            cv.rect(7.0, 14.0, 25.0, 22.0, &lit(11.0, 15.0, 16.0, STEEL_RAMP), N);
-            cv.rect(12.0, 15.0, 20.0, 19.0, &s(STEEL_RAMP[1]), N);
-            cv.ballr(7.0, 14.0, 3.0, 2.5, STEEL_RAMP, N);
-            cv.ballr(25.0, 14.0, 3.0, 2.5, STEEL_RAMP, N);
+            cv.rect(9.0, 22.0, 15.0, 30.0, &lit(10.0, 23.0, 10.0, STEEL_RAMP), N);
+            cv.rect(
+                17.0,
+                22.0,
+                23.0,
+                30.0,
+                &lit(18.0, 23.0, 10.0, STEEL_RAMP),
+                N,
+            );
+            cv.rect(8.0, 27.0, 15.0, 30.0, &s(SHADE), N);
+            cv.rect(17.0, 27.0, 24.0, 30.0, &s(SHADE), N);
+            cv.rect(6.0, 14.0, 26.0, 24.0, &lit(10.0, 15.0, 16.0, STEEL_RAMP), N);
+            cv.rect(11.0, 15.0, 21.0, 21.0, &s(STEEL_RAMP[1]), N);
+            cv.hline(11, 21, 18, RUST);
+            cv.px(16, 16, accent[2]);
+            cv.hline(8, 24, 23, RUST);
+            cv.px(16, 23, GOLD);
+            cv.ballr(5.5, 15.0, 3.6, 3.2, STEEL_RAMP, N);
+            cv.ballr(26.5, 15.0, 3.6, 3.2, STEEL_RAMP, N);
+            cv.seg(26.0, 6.0, 25.0, 22.0, 0.6, &s(RUST), N);
+            cv.rect(22.0, 1.0, 30.0, 6.0, &lit(24.0, 2.0, 9.0, STEEL_RAMP), N);
+            cv.hline(23, 29, 5, SHADE);
             head(&mut cv, h, skin);
-            helmet(&mut cv, h, hair, visor);
-            cv.px(12, 22, RED);
+            helmet(&mut cv, h, hair, SHADE);
+            cv.rect(15.0, 0.0, 17.0, 4.0, &s(RUST), N);
+            eyes(&mut cv, h, visor);
         }
-        // Gunhand: long coat, wide hat, scarf, pistol in hand.
+        // Gunhand: long flared coat, wide-brim hat, scarf, pistol held out to the right.
         1 => {
-            hero_legs(&mut cv, TROUSER);
             cv.poly(
-                &[(10.0, 13.0), (22.0, 13.0), (25.0, 30.0), (7.0, 30.0)],
+                &[(9.0, 14.0), (23.0, 14.0), (26.0, 30.0), (6.0, 30.0)],
                 &lit(12.0, 16.0, 18.0, accent),
                 N,
             );
-            cv.rect(13.0, 13.0, 19.0, 15.0, &s(scarf), N);
+            cv.vline(16, 17, 29, accent[0]);
+            cv.rect(10.0, 28.0, 15.0, 30.0, &s(VOID), N);
+            cv.rect(17.0, 28.0, 22.0, 30.0, &s(VOID), N);
             head(&mut cv, h, skin);
-            hair_cap(&mut cv, h, hair, 1.0);
-            cv.rect(12.0, 0.0, 20.0, 4.0, &lit(13.0, 1.0, 9.0, accent), N);
-            cv.rect(7.0, 4.0, 25.0, 5.0, &lit(9.0, 4.0, 16.0, accent), N);
+            hair_cap(&mut cv, h, hair, 1.5);
+            cv.rect(11.0, 0.0, 21.0, 4.0, &lit(13.0, 1.0, 9.0, accent), N);
+            cv.rect(6.0, 5.0, 26.0, 6.0, &lit(9.0, 4.0, 16.0, accent), N);
+            cv.hline(11, 21, 4, scarf);
+            cv.rect(12.0, 14.0, 20.0, 16.0, &s(scarf), N);
             eyes(&mut cv, h, visor);
-            cv.rect(23.0, 18.0, 28.0, 20.0, &lit(24.0, 17.0, 8.0, STEEL_RAMP), N);
-            cv.rect(25.0, 21.0, 26.0, 23.0, &s(RUST), N);
+            cv.seg(22.0, 18.0, 25.0, 20.0, 1.0, &s(accent[1]), N);
+            cv.ballr(25.0, 20.0, 1.6, 1.6, skin, N);
+            cv.rect(26.0, 18.0, 31.0, 20.0, &lit(27.0, 18.0, 6.0, STEEL_RAMP), N);
+            cv.rect(27.0, 20.0, 28.0, 22.0, &s(RUST), N);
         }
-        // Threadwright: tall pointed hood, robe, floating lumen glyphs.
+        // Threadwright: pointed hood, tall robe, staff with a glowing orb, floating glyphs.
         2 => {
             cv.poly(
-                &[(12.0, 13.0), (20.0, 13.0), (25.0, 30.0), (7.0, 30.0)],
+                &[(11.0, 14.0), (21.0, 14.0), (26.0, 30.0), (6.0, 30.0)],
                 &lit(13.0, 16.0, 18.0, accent),
                 N,
             );
-            cv.rect(12.0, 22.0, 20.0, 30.0, &s(accent[1]), N);
+            cv.rect(6.0, 26.0, 26.0, 30.0, &s(accent[1]), N);
+            cv.hline(8, 24, 27, accent[2]);
             head(&mut cv, h, skin);
-            hood(&mut cv, h, accent, 1.0);
+            hood(&mut cv, h, accent, 3.0);
             cv.poly(
-                &[(16.0, -1.0), (11.0, 6.0), (21.0, 6.0)],
+                &[(10.0, 7.0), (22.0, 7.0), (16.0, 0.0)],
                 &lit(15.0, 3.0, 8.0, accent),
                 N,
             );
             eyes(&mut cv, h, visor);
-            glyph(&mut cv, 4, 14, visor);
-            glyph(&mut cv, 27, 10, visor);
-            glyph(&mut cv, 5, 24, CYAN);
-            glyph(&mut cv, 27, 23, visor);
-            hero_hem(&mut cv);
+            cv.vline(4, 13, 30, RUST);
+            cv.ballr(4.0, 10.0, 2.2, 2.2, CYAN_RAMP, N);
+            cv.ballr(9.0, 20.0, 1.8, 1.8, skin, N);
+            glyph(&mut cv, 28, 9, visor);
+            glyph(&mut cv, 28, 19, CYAN);
+            glyph(&mut cv, 26, 27, visor);
         }
-        // Rigger: steel backpack with a drone, goggles, rust pipe.
+        // Rigger: steel backpack with a hovering drone, goggles, vest and a pipe wrench.
         3 => {
             cv.rect(
                 18.0,
-                12.0,
-                25.0,
-                22.0,
-                &lit(19.0, 13.0, 10.0, STEEL_RAMP),
+                11.0,
+                27.0,
+                23.0,
+                &lit(20.0, 12.0, 10.0, STEEL_RAMP),
                 N,
             );
-            cv.vline(22, 12, 22, RUST);
-            hero_legs(&mut cv, TROUSER);
-            cv.rect(10.0, 13.0, 21.0, 22.0, &lit(12.0, 14.0, 14.0, accent), N);
-            cv.ballr(27.0, 4.0, 2.5, 2.2, STEEL_RAMP, N);
-            cv.px(27, 4, visor);
-            cv.hline(24, 30, 1, STEEL);
+            cv.vline(23, 13, 22, RUST);
+            cv.line(27.0, 11.0, 25.0, 7.0, STEEL);
+            cv.ballr(27.0, 5.0, 2.4, 2.1, STEEL_RAMP, N);
+            cv.px(27, 5, visor);
+            cv.rect(10.0, 23.0, 15.0, 30.0, &lit(11.0, 24.0, 8.0, TROUSER), N);
+            cv.rect(17.0, 23.0, 22.0, 30.0, &lit(18.0, 24.0, 8.0, TROUSER), N);
+            cv.rect(9.0, 28.0, 15.0, 30.0, &s(VOID), N);
+            cv.rect(17.0, 28.0, 23.0, 30.0, &s(VOID), N);
+            cv.rect(9.0, 13.0, 21.0, 24.0, &lit(12.0, 14.0, 14.0, accent), N);
+            cv.rect(10.0, 18.0, 13.0, 21.0, &s(SHADE), N);
+            cv.rect(17.0, 18.0, 20.0, 21.0, &s(SHADE), N);
+            cv.line(9.0, 20.0, 5.0, 27.0, RUST);
+            cv.ballr(4.5, 28.0, 1.6, 1.6, STEEL_RAMP, N);
             head(&mut cv, h, skin);
             hair_cap(&mut cv, h, hair, 0.0);
             glasses(&mut cv, h, STEEL, visor);
-            cv.hline(10, 20, 17, RUST);
         }
-        // Mender: white medic harness, injector, shield glow on the left.
+        // Mender: white field coat with a red cross, nurse cap, satchel, injector in hand.
         4 => {
-            hero_legs(&mut cv, TROUSER);
-            cv.rect(9.0, 13.0, 23.0, 22.0, &lit(11.0, 14.0, 14.0, PALE), N);
-            cv.line(11.0, 13.0, 21.0, 22.0, GOLD);
-            cv.line(21.0, 13.0, 11.0, 22.0, GOLD);
+            cv.rect(10.0, 23.0, 15.0, 30.0, &lit(11.0, 24.0, 8.0, TROUSER), N);
+            cv.rect(17.0, 23.0, 22.0, 30.0, &lit(18.0, 24.0, 8.0, TROUSER), N);
+            cv.rect(9.0, 28.0, 15.0, 30.0, &s(VOID), N);
+            cv.rect(17.0, 28.0, 23.0, 30.0, &s(VOID), N);
+            cv.poly(
+                &[(9.0, 14.0), (23.0, 14.0), (24.0, 25.0), (8.0, 25.0)],
+                &lit(11.0, 15.0, 14.0, PALE),
+                N,
+            );
+            cv.poly(&[(13.0, 14.0), (19.0, 14.0), (16.0, 19.0)], &s(PALE[1]), N);
+            cv.vline(16, 19, 24, RED);
+            cv.hline(14, 18, 21, RED);
+            cv.line(11.0, 14.0, 21.0, 24.0, CYAN);
+            cv.rect(20.0, 19.0, 25.0, 25.0, &s(RUST), N);
+            cv.rect(26.0, 9.0, 28.0, 17.0, &lit(26.0, 10.0, 6.0, PALE), N);
+            cv.px(27, 18, CYAN);
+            cv.px(27, 19, CYAN);
             ring(&mut cv, 6.0, 17.0, 3.0, 4.5, 1.0, CYAN);
-            cv.rect(25.0, 15.0, 27.0, 20.0, &s(BONE), N);
-            cv.px(26, 17, CYAN);
-            cv.px(26, 18, CYAN);
-            cv.vline(26, 21, 23, STEEL);
             head(&mut cv, h, skin);
             hair_cap(&mut cv, h, hair, 0.0);
-            bun(&mut cv, h, hair);
+            cv.rect(11.0, 1.0, 21.0, 4.0, &lit(13.0, 2.0, 10.0, PALE), N);
+            cv.hline(11, 21, 4, SHADE);
+            cv.px(16, 2, RED);
             eyes(&mut cv, h, visor);
         }
-        // Shade: tall hood, cloak with violet shimmer, thin blade.
+        // Shade: high-collared cloak with violet shimmer, deep hood and a drawn blade.
         _ => {
-            hero_hem(&mut cv);
             cv.poly(
-                &[(10.0, 12.0), (22.0, 12.0), (26.0, 30.0), (6.0, 30.0)],
+                &[(9.0, 13.0), (23.0, 13.0), (27.0, 31.0), (5.0, 31.0)],
                 &lit(12.0, 16.0, 18.0, accent),
                 N,
             );
             cv.tex(visor, 7, seed, accent[1]);
+            cv.poly(
+                &[(12.0, 13.0), (20.0, 13.0), (16.0, 19.0)],
+                &s(accent[0]),
+                N,
+            );
+            cv.ballr(8.5, 15.0, 2.6, 2.2, accent, N);
+            cv.ballr(23.5, 15.0, 2.6, 2.2, accent, N);
             head(&mut cv, h, skin);
-            hood(&mut cv, h, accent, 9.0);
+            hood(&mut cv, h, accent, 6.0);
             eyes(&mut cv, h, visor);
-            cv.line(27.0, 4.0, 25.0, 24.0, BONE);
-            cv.px(25, 25, RUST);
-            cv.px(24, 25, RUST);
+            cv.line(26.0, 24.0, 28.0, 3.0, BONE);
+            cv.px(28, 2, visor);
+            cv.ballr(25.5, 24.0, 1.5, 1.5, skin, N);
+            cv.px(25, 26, RUST);
+            cv.px(26, 26, RUST);
         }
     }
+    hero_rim(&mut cv);
     cv.halo(O);
     cv.done()
 }
 
-/// Two trouser legs and boots.
-fn hero_legs(cv: &mut Cv, ramp: [u8; 3]) {
-    cv.rect(11.0, 21.0, 15.0, 29.0, &lit(12.0, 22.0, 10.0, ramp), N);
-    cv.rect(17.0, 21.0, 21.0, 29.0, &lit(18.0, 22.0, 10.0, ramp), N);
-    cv.rect(10.0, 28.0, 15.0, 30.0, &s(VOID), N);
-    cv.rect(17.0, 28.0, 22.0, 30.0, &s(VOID), N);
-}
-
-/// Legs hidden under a full-length robe or cloak: only a hem is drawn.
-fn hero_hem(cv: &mut Cv) {
-    cv.rect(12.0, 27.0, 20.0, 30.0, &s(TROUSER[1]), N);
+/// Rim light: lit highlight on the top and left edges of the figure, so the silhouette separates
+/// from dark backdrops. Dithered so it reads as light, not as an outline.
+fn hero_rim(cv: &mut Cv) {
+    let (w, h) = (cv.b.w as i32, cv.b.h as i32);
+    let snap = cv.b.clone();
+    for y in 0..h {
+        for x in 0..w {
+            let v = snap.get(x, y);
+            if v != 0
+                && v != VOID
+                && (snap.get(x, y - 1) == 0 || snap.get(x - 1, y) == 0)
+                && bay(x, y) < 11
+            {
+                cv.px(x, y, BONE);
+            }
+        }
+    }
 }
 
 #[cfg(test)]
@@ -1028,6 +1132,29 @@ mod tests {
         for a in 0..6 {
             assert_ne!(hero(1, a), hero(2, a), "seed does not change archetype {a}");
             assert_eq!(hero(1, a), hero(1, a), "hero is not deterministic");
+        }
+    }
+}
+
+#[cfg(test)]
+mod head_silhouettes {
+    use super::*;
+
+    #[test]
+    fn contact_head_silhouettes_are_pairwise_distinct() {
+        let mask = |id: u8| -> Vec<bool> {
+            let b = contact(id);
+            (0..=18)
+                .flat_map(|y| (0..32).map(move |x| (x, y)))
+                .map(|(x, y)| b.get(x, y) != 0)
+                .collect()
+        };
+        for i in 0..36u8 {
+            for j in i + 1..36u8 {
+                if mask(i) == mask(j) {
+                    panic!("contacts {i} and {j} share a head silhouette");
+                }
+            }
         }
     }
 }

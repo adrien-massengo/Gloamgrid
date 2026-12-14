@@ -1,18 +1,22 @@
 //! Main menu, settings, how-to-play, credits and records.
 
+use crate::create::big_button;
 use crate::gfx::{Sprite, SpriteCache};
+use crate::layout::Layout;
 use crate::persist::{self, Settings};
 use crate::theme::*;
 use crate::ui::*;
 use bevy::prelude::*;
 use bevy::ui_widgets::ScrollArea;
 
+#[allow(clippy::too_many_arguments)]
 pub fn rebuild_menu(
     mut commands: Commands,
     mut ui: ResMut<Ui>,
     roots: Query<Entity, With<UiRoot>>,
     fonts: Res<Fonts>,
     settings: Res<Settings>,
+    layout: Res<Layout>,
     mut cache: ResMut<SpriteCache>,
     mut images: ResMut<Assets<Image>>,
 ) {
@@ -22,193 +26,283 @@ pub fn rebuild_menu(
     ui.dirty = false;
     clear_root(&mut commands, &roots);
     let f = &*fonts;
+    let l = &*layout;
     let title = cache.get(&mut images, Sprite::Title);
     let art = cache.get(&mut images, Sprite::MenuArt);
     let page = ui.menu;
     let help_page = ui.help_page;
+    let ins = l.insets;
     commands.spawn(root_node()).with_children(|root| {
         root.spawn(Node {
             width: percent(100),
             height: percent(100),
             flex_direction: FlexDirection::Column,
             align_items: AlignItems::Center,
-            padding: UiRect::all(px(12)),
+            padding: UiRect {
+                left: px(12.0 + ins.left),
+                right: px(12.0 + ins.right),
+                top: px(8.0 + ins.top),
+                bottom: px(10.0 + ins.bottom),
+            },
             row_gap: px(8),
             ..default()
         })
         .with_children(|c| match page {
-            MenuPage::Main => {
-                c.spawn((
-                    ImageNode::new(art),
-                    Node {
-                        position_type: PositionType::Absolute,
-                        width: percent(100),
-                        height: percent(100),
-                        ..default()
-                    },
-                    ZIndex(-1),
-                ));
-                c.spawn(Node {
-                    height: px(20),
-                    ..default()
-                });
-                c.spawn((
-                    ImageNode::new(title),
-                    Node {
-                        width: px(480),
-                        height: px(120),
-                        ..default()
-                    },
-                ));
-                c.spawn(text(
-                    f,
-                    "Descend through the neon dark beneath Kethra",
-                    BODY,
-                    SHADE,
-                ));
-                c.spawn(Node {
-                    height: px(10),
-                    ..default()
-                });
-                c.spawn(Node {
-                    flex_direction: FlexDirection::Column,
-                    row_gap: px(6),
-                    width: px(300),
-                    ..default()
-                })
-                .with_children(|m| {
-                    let has = persist::has_save();
-                    if has {
-                        button(
-                            m,
-                            f,
-                            "Continue expedition",
-                            None,
-                            UiAct::Continue,
-                            BtnKind::Primary,
-                            true,
-                        );
-                    }
-                    button(
-                        m,
-                        f,
-                        "New expedition",
-                        None,
-                        UiAct::NewGame,
-                        if has {
-                            BtnKind::Normal
-                        } else {
-                            BtnKind::Primary
-                        },
-                        true,
-                    );
-                    button(
-                        m,
-                        f,
-                        "How to play",
-                        None,
-                        UiAct::Menu(MenuPage::Help),
-                        BtnKind::Normal,
-                        true,
-                    );
-                    button(
-                        m,
-                        f,
-                        "Settings",
-                        None,
-                        UiAct::Menu(MenuPage::Settings),
-                        BtnKind::Normal,
-                        true,
-                    );
-                    button(
-                        m,
-                        f,
-                        "Hall of records",
-                        None,
-                        UiAct::Menu(MenuPage::Records),
-                        BtnKind::Normal,
-                        true,
-                    );
-                    button(
-                        m,
-                        f,
-                        "Credits",
-                        None,
-                        UiAct::Menu(MenuPage::Credits),
-                        BtnKind::Normal,
-                        true,
-                    );
-                    if !cfg!(target_os = "android") {
-                        button(m, f, "Quit", None, UiAct::Quit, BtnKind::Quiet, true);
-                    }
-                });
-            }
+            MenuPage::Main => main_page(c, f, l, title, art),
             MenuPage::Settings => {
-                c.spawn(head(f, "Settings", TITLE, INK));
-                settings_panel(c, f, &settings);
-                button(
-                    c,
-                    f,
-                    "Back",
-                    None,
-                    UiAct::Menu(MenuPage::Main),
-                    BtnKind::Primary,
-                    true,
-                );
+                page_frame(c, f, "Settings", |body| {
+                    settings_panel(body, f, &settings);
+                });
             }
             MenuPage::Help => {
-                help_panel(c, f, help_page);
-                button(
-                    c,
-                    f,
-                    "Back",
-                    None,
-                    UiAct::Menu(MenuPage::Main),
-                    BtnKind::Primary,
-                    true,
-                );
+                c.spawn(Node {
+                    width: percent(100),
+                    flex_grow: 1.0,
+                    flex_basis: px(0),
+                    min_height: px(0),
+                    flex_direction: FlexDirection::Column,
+                    align_items: AlignItems::Center,
+                    row_gap: px(8),
+                    ..default()
+                })
+                .with_children(|h| help_panel(h, f, help_page));
+                back_bar(c, f);
             }
             MenuPage::Credits => {
                 c.spawn(head(f, "Credits", TITLE, INK));
                 scroll_text(c, f, CREDITS);
-                button(
-                    c,
-                    f,
-                    "Back",
-                    None,
-                    UiAct::Menu(MenuPage::Main),
-                    BtnKind::Primary,
-                    true,
-                );
+                back_bar(c, f);
             }
             MenuPage::Records => {
-                c.spawn(head(f, "Hall of records", TITLE, INK));
-                let recs = persist::load_records();
-                let body = if recs.is_empty() {
-                    "No expeditions recorded yet. Gloamgrid waits.".to_string()
-                } else {
-                    recs.iter()
-                        .map(|r| {
-                            format!(
-                                "{} — {}. Depth {}, {} boss(es), {} kills, {} scrip.",
-                                r.party, r.outcome, r.depth, r.bosses, r.kills, r.scrip
-                            )
-                        })
-                        .collect::<Vec<_>>()
-                        .join("\n\n")
-                };
-                scroll_text(c, f, &body);
-                button(
-                    c,
+                page_frame(c, f, "Hall of records", |body| records_list(body, f));
+            }
+        });
+    });
+}
+
+fn main_page(
+    c: &mut ChildSpawnerCommands,
+    f: &Fonts,
+    l: &Layout,
+    title: Handle<Image>,
+    art: Handle<Image>,
+) {
+    c.spawn((
+        ImageNode::new(art),
+        Node {
+            position_type: PositionType::Absolute,
+            left: px(0),
+            top: px(0),
+            width: percent(100),
+            height: percent(100),
+            ..default()
+        },
+        ZIndex(-1),
+    ));
+    let side = l.compact;
+    // Title block and button block; side by side on short landscape windows.
+    let holder = |c: &mut ChildSpawnerCommands,
+                  inner: &mut dyn FnMut(&mut ChildSpawnerCommands)| {
+        c.spawn(Node {
+            width: percent(100),
+            flex_grow: 1.0,
+            flex_basis: px(0),
+            min_height: px(0),
+            flex_direction: if side {
+                FlexDirection::Row
+            } else {
+                FlexDirection::Column
+            },
+            align_items: AlignItems::Center,
+            justify_content: if side {
+                JustifyContent::SpaceEvenly
+            } else {
+                JustifyContent::SpaceBetween
+            },
+            column_gap: px(16),
+            ..default()
+        })
+        .with_children(|h| inner(h));
+    };
+    holder(c, &mut |h| {
+        h.spawn(Node {
+            width: if side { percent(48) } else { percent(100) },
+            margin: UiRect::top(px(if side { 0 } else { 16 })),
+            flex_direction: FlexDirection::Column,
+            align_items: AlignItems::Center,
+            row_gap: px(8),
+            ..default()
+        })
+        .with_children(|t| {
+            t.spawn((
+                ImageNode::new(title.clone()),
+                Node {
+                    width: percent(92),
+                    max_width: px(480),
+                    aspect_ratio: Some(4.0),
+                    ..default()
+                },
+            ));
+            t.spawn(text(
+                f,
+                "Descend through the neon dark beneath Kethra",
+                BODY,
+                SHADE,
+            ));
+        });
+        h.spawn(Node {
+            flex_direction: FlexDirection::Column,
+            row_gap: px(if l.phone() { 8 } else { 6 }),
+            width: if side { percent(46) } else { percent(100) },
+            max_width: px(if l.phone() { 480 } else { 340 }),
+            ..default()
+        })
+        .with_children(|m| {
+            let summary = persist::save_summary();
+            let has = summary.is_some() || persist::has_save();
+            if has {
+                big_button(
+                    m,
                     f,
-                    "Back",
-                    None,
-                    UiAct::Menu(MenuPage::Main),
+                    "Continue",
+                    summary.as_deref(),
+                    UiAct::Continue,
                     BtnKind::Primary,
                     true,
+                    false,
+                    0.0,
+                );
+            }
+            let items: [(&str, UiAct, bool); 5] = [
+                ("New expedition", UiAct::NewGame, !has),
+                ("How to play", UiAct::Menu(MenuPage::Help), false),
+                ("Settings", UiAct::Menu(MenuPage::Settings), false),
+                ("Hall of records", UiAct::Menu(MenuPage::Records), false),
+                ("Credits", UiAct::Menu(MenuPage::Credits), false),
+            ];
+            for (label, act, primary) in items {
+                big_button(
+                    m,
+                    f,
+                    label,
+                    None,
+                    act,
+                    if primary {
+                        BtnKind::Primary
+                    } else {
+                        BtnKind::Normal
+                    },
+                    true,
+                    false,
+                    0.0,
+                );
+            }
+            if !cfg!(target_os = "android") {
+                big_button(
+                    m,
+                    f,
+                    "Quit",
+                    None,
+                    UiAct::Quit,
+                    BtnKind::Quiet,
+                    true,
+                    false,
+                    0.0,
                 );
             }
         });
+    });
+}
+
+/// Pinned Back button at the bottom of a sub-page.
+fn back_bar(c: &mut ChildSpawnerCommands, f: &Fonts) {
+    c.spawn(Node {
+        width: percent(100),
+        max_width: px(480),
+        ..default()
+    })
+    .with_children(|b| {
+        big_button(
+            b,
+            f,
+            "Back",
+            None,
+            UiAct::Menu(MenuPage::Main),
+            BtnKind::Primary,
+            true,
+            false,
+            1.0,
+        );
+    });
+}
+
+/// Title, a scrolling body and the pinned Back button.
+fn page_frame(
+    c: &mut ChildSpawnerCommands,
+    f: &Fonts,
+    title: &str,
+    body: impl FnOnce(&mut ChildSpawnerCommands),
+) {
+    c.spawn(head(f, title, TITLE, INK));
+    c.spawn((
+        ScrollArea,
+        Node {
+            width: percent(100),
+            flex_grow: 1.0,
+            flex_basis: px(0),
+            min_height: px(0),
+            flex_direction: FlexDirection::Column,
+            align_items: AlignItems::Center,
+            overflow: Overflow::scroll_y(),
+            padding: UiRect::axes(px(2), px(4)),
+            ..default()
+        },
+    ))
+    .with_children(body);
+    back_bar(c, f);
+}
+
+fn records_list(p: &mut ChildSpawnerCommands, f: &Fonts) {
+    let recs = persist::load_records();
+    p.spawn(Node {
+        width: percent(100),
+        max_width: px(560),
+        row_gap: px(8),
+        ..col()
+    })
+    .with_children(|list| {
+        if recs.is_empty() {
+            list.spawn(text(
+                f,
+                "No expeditions recorded yet. Gloamgrid waits.",
+                BODY,
+                SHADE,
+            ));
+        }
+        for r in &recs {
+            list.spawn((
+                Node {
+                    padding: UiRect::all(px(10)),
+                    border: UiRect::all(px(1)),
+                    ..col()
+                },
+                BackgroundColor(PANEL),
+                BorderColor::all(DIM),
+            ))
+            .with_children(|card| {
+                card.spawn(head(f, &r.outcome, HEAD + 1.0, ACCENT_HI));
+                card.spawn(text(f, &r.party, BODY, INK));
+                card.spawn(text(
+                    f,
+                    format!(
+                        "Depth {}   Bosses {}   Kills {}   Scrip {}",
+                        r.depth, r.bosses, r.kills, r.scrip
+                    ),
+                    SMALL,
+                    SHADE,
+                ));
+            });
+        }
     });
 }
 
@@ -216,10 +310,11 @@ pub fn scroll_text(p: &mut ChildSpawnerCommands, f: &Fonts, body: &str) {
     p.spawn((
         ScrollArea,
         Node {
-            width: percent(90),
+            width: percent(100),
             max_width: px(720),
             flex_grow: 1.0,
             flex_basis: px(0),
+            min_height: px(0),
             overflow: Overflow::scroll_y(),
             padding: UiRect::all(px(12)),
             border: UiRect::all(px(1)),
@@ -231,15 +326,30 @@ pub fn scroll_text(p: &mut ChildSpawnerCommands, f: &Fonts, body: &str) {
     .with_child(text(f, body, BODY, INK));
 }
 
+fn group(p: &mut ChildSpawnerCommands, f: &Fonts, title: &str) {
+    p.spawn((
+        head(f, title, HEAD - 1.0, CYAN),
+        Node {
+            margin: UiRect::top(px(8)),
+            ..default()
+        },
+    ));
+}
+
 pub fn settings_panel(p: &mut ChildSpawnerCommands, f: &Fonts, s: &Settings) {
     p.spawn(Node {
         flex_direction: FlexDirection::Column,
         row_gap: px(6),
-        width: px(460),
+        width: percent(100),
+        max_width: px(460),
         ..default()
     })
     .with_children(|c| {
         let pct = |v: f32| format!("{}%", (v * 100.0).round() as i32);
+        let on = |label: &str, v: bool, act: SettingAct, c: &mut ChildSpawnerCommands| {
+            toggle(c, f, label, v, UiAct::Set(act));
+        };
+        group(c, f, "Audio");
         stepper(
             c,
             f,
@@ -256,38 +366,40 @@ pub fn settings_panel(p: &mut ChildSpawnerCommands, f: &Fonts, s: &Settings) {
             UiAct::Set(SettingAct::Sfx(-0.1)),
             UiAct::Set(SettingAct::Sfx(0.1)),
         );
+        group(c, f, "Display");
         stepper(
             c,
             f,
-            "Text & interface size",
+            "Interface size",
             &pct(s.ui_scale),
             UiAct::Set(SettingAct::Scale(-0.1)),
             UiAct::Set(SettingAct::Scale(0.1)),
         );
+        stepper(
+            c,
+            f,
+            "Text size",
+            &pct(s.text_scale),
+            UiAct::Set(SettingAct::TextScale(-0.1)),
+            UiAct::Set(SettingAct::TextScale(0.1)),
+        );
+        on("Readable font", s.readable_font, SettingAct::Readable, c);
         if !cfg!(target_os = "android") {
-            toggle(
-                c,
-                f,
-                "Fullscreen",
-                s.fullscreen,
-                UiAct::Set(SettingAct::Fullscreen),
-            );
+            on("Fullscreen", s.fullscreen, SettingAct::Fullscreen, c);
         }
-        toggle(
-            c,
-            f,
-            "Reduce motion (no shake or floating numbers)",
+        on("Movement pad (touch)", s.dpad, SettingAct::Dpad, c);
+        group(c, f, "Comfort");
+        on(
+            "Reduce motion",
             s.reduce_motion,
-            UiAct::Set(SettingAct::ReduceMotion),
-        );
-        toggle(
+            SettingAct::ReduceMotion,
             c,
-            f,
-            "Show dice rolls in the log",
-            s.show_rolls,
-            UiAct::Set(SettingAct::ShowRolls),
         );
-        toggle(c, f, "Tutorial tips", s.tips, UiAct::Set(SettingAct::Tips));
+        on("Screen shake", s.screen_shake, SettingAct::Shake, c);
+        on("Reduce flashes", s.reduce_flash, SettingAct::Flash, c);
+        on("Fast combat", s.fast_combat, SettingAct::FastCombat, c);
+        on("Show dice rolls", s.show_rolls, SettingAct::ShowRolls, c);
+        on("Tutorial tips", s.tips, SettingAct::Tips, c);
     });
 }
 
@@ -304,7 +416,15 @@ fn stepper(
         ..row()
     })
     .with_children(|r| {
-        r.spawn(text(f, label, BODY, INK));
+        r.spawn((
+            text(f, label, BODY, INK),
+            Node {
+                flex_grow: 1.0,
+                flex_basis: px(0),
+                min_width: px(0),
+                ..default()
+            },
+        ));
         r.spawn(row()).with_children(|b| {
             icon_button(b, f, "-", minus, true);
             b.spawn((
@@ -367,15 +487,17 @@ pub const HELP: [(&str, &str); 7] = [
 pub fn help_panel(p: &mut ChildSpawnerCommands, f: &Fonts, page: usize) {
     let page = page.min(HELP.len() - 1);
     let (title, body) = HELP[page];
-    p.spawn(head(
-        f,
-        format!("How to play ({}/{}): {title}", page + 1, HELP.len()),
-        HEAD + 3.0,
-        INK,
-    ));
+    p.spawn(head(f, title, HEAD + 3.0, INK));
     scroll_text(p, f, body);
-    p.spawn(row()).with_children(|r| {
-        button(
+    p.spawn(Node {
+        width: percent(100),
+        max_width: px(460),
+        column_gap: px(8),
+        align_items: AlignItems::Stretch,
+        ..default()
+    })
+    .with_children(|r| {
+        big_button(
             r,
             f,
             "< Prev",
@@ -383,8 +505,17 @@ pub fn help_panel(p: &mut ChildSpawnerCommands, f: &Fonts, page: usize) {
             UiAct::HelpPage(page.saturating_sub(1)),
             BtnKind::Quiet,
             page > 0,
+            false,
+            1.0,
         );
-        button(
+        r.spawn((
+            text(f, format!("{}/{}", page + 1, HELP.len()), BODY, SHADE),
+            Node {
+                align_self: AlignSelf::Center,
+                ..default()
+            },
+        ));
+        big_button(
             r,
             f,
             "Next >",
@@ -392,18 +523,26 @@ pub fn help_panel(p: &mut ChildSpawnerCommands, f: &Fonts, page: usize) {
             UiAct::HelpPage((page + 1).min(HELP.len() - 1)),
             BtnKind::Quiet,
             page + 1 < HELP.len(),
+            false,
+            1.0,
         );
     });
 }
 
-const CREDITS: &str = "GLOAMGRID
+const CREDITS: &str = concat!(
+    "GLOAMGRID\nVersion ",
+    env!("CARGO_PKG_VERSION"),
+    "
 
 An original fantasy-cyberpunk dungeon crawler.
 
 Design, programming, procedural pixel art and synthesized audio were created with AI assistance (Claude Code by Anthropic). All sprites and sounds are generated in code; no generative image models and no third-party art or audio were used.
 
-Fonts: VT323 by Peter Hull and Silkscreen by Jason Kottke, both under the SIL Open Font License 1.1.
+Licences: the software is available under MIT OR Apache-2.0. The original art, audio and lore are under CC BY 4.0; the name Gloamgrid and its logo are reserved.
+
+Fonts: VT323 by Peter Hull, Silkscreen by Jason Kottke and Atkinson Hyperlegible by the Braille Institute, all under the SIL Open Font License 1.1.
 
 Built with Rust and the Bevy engine. Third-party software licences: see THIRD_PARTY_NOTICES.txt.
 
-Thank you for descending.";
+Thank you for descending."
+);

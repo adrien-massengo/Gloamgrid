@@ -337,7 +337,18 @@ pub struct Game {
 }
 
 impl Game {
-    pub fn new(seed: u64, heroes: Vec<Hero>, rules: RuleOptions) -> Self {
+    pub fn new(seed: u64, mut heroes: Vec<Hero>, rules: RuleOptions) -> Self {
+        // Smaller crews are sturdier and luckier (v1.1 balance): the game is tuned for three.
+        let (bonus_hp, bonus_luck) = match heroes.len() {
+            1 => (6, 2),
+            2 => (3, 1),
+            _ => (0, 0),
+        };
+        for h in &mut heroes {
+            h.max_hp += bonus_hp;
+            h.hp += bonus_hp;
+            h.luck = h.luck.saturating_add(bonus_luck);
+        }
         let mut rng = Rng::new(seed);
         let dungeon = Dungeon::new(1, &mut rng);
         let next_hero_id = heroes.iter().map(|h| h.id).max().unwrap_or(0) + 1;

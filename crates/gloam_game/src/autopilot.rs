@@ -45,7 +45,7 @@ impl Plugin for AutopilotPlugin {
     }
 }
 
-const PRELUDE: usize = 12;
+const PRELUDE: usize = 21;
 
 fn prelude(i: usize) -> UiAct {
     use crate::ui::MenuPage::*;
@@ -58,9 +58,18 @@ fn prelude(i: usize) -> UiAct {
         5 => UiAct::Menu(Main),
         6 => UiAct::NewGame,
         7 => UiAct::Create(CreateAct::PartySize(3)),
-        8 => UiAct::Create(CreateAct::Start),
-        9 => UiAct::Modal(Modal::Pause),
-        10 => UiAct::Modal(Modal::Log),
+        8 => UiAct::Create(CreateAct::Step(1)),
+        9 => UiAct::Create(CreateAct::OpenKeys(0)),
+        10 => UiAct::Create(CreateAct::CloseKeys),
+        11 => UiAct::Create(CreateAct::Step(4)),
+        12 => UiAct::Create(CreateAct::Start),
+        13 => UiAct::Modal(Modal::Pause),
+        14 => UiAct::Modal(Modal::Settings),
+        15 => UiAct::Modal(Modal::Help),
+        16 => UiAct::Modal(Modal::Log),
+        17 => UiAct::Modal(Modal::Inventory),
+        18 => UiAct::Modal(Modal::Crew),
+        19 => UiAct::Ask("Drop?".into(), Box::new(UiAct::ConfirmNo)),
         _ => UiAct::Modal(Modal::None),
     }
 }
@@ -70,7 +79,11 @@ fn screen_key(state: &Screen, session: &Session, ui: &crate::ui::Ui, step: u32) 
         return format!("prelude{step}");
     }
     let phase = match session.game.as_ref().map(|g| &g.phase) {
-        Some(Phase::Combat(c)) if c.has_boss() => "boss".to_string(),
+        Some(Phase::Combat(c)) => format!(
+            "{}{}",
+            if c.has_boss() { "boss" } else { "combat" },
+            if c.result.is_some() { "-done" } else { "-turn" }
+        ),
         Some(Phase::Scene(s)) => format!("scene-{:?}", s.kind)
             .split('(')
             .next()

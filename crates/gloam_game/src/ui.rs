@@ -4,22 +4,26 @@
 //! something changes (`Ui::dirty`). Buttons carry a [`UiAct`]; activating one queues it, and
 //! `process_acts` applies it — game rules are only ever executed by `gloam_core`.
 
+use crate::gesture::{self, DragGuard, MapCam};
+use crate::layout::Layout;
 use crate::persist::{self, Settings};
 use crate::sound::Audio;
 use crate::theme::*;
 use bevy::input::keyboard::{Key, KeyboardInput};
-use bevy::picking::events::PointerDrag;
 use bevy::picking::hover::Hovered;
 use bevy::prelude::*;
 use bevy::ui::{InteractionDisabled, Pressed};
-use bevy::ui_widgets::{Activate, Button, ScrollArea};
+use bevy::ui_widgets::{Activate, Button};
 use bevy::window::{AppLifecycle, PrimaryWindow, WindowMode};
 use gloam_assets::audio::{Sfx, Track};
 use gloam_core::Game;
 use gloam_core::combat::CombatAction;
-use gloam_core::dungeon::Dir;
+use gloam_core::dungeon::{Dir, Pos};
+use gloam_core::game::Difficulty;
 use gloam_core::game::{Action, Event, InvSlot, Phase};
+use gloam_core::hero::Archetype;
 use gloam_core::stats::Ability;
+use std::collections::VecDeque;
 
 #[derive(States, Default, Clone, Copy, Eq, PartialEq, Hash, Debug)]
 pub enum Screen {
@@ -34,10 +38,46 @@ pub enum Modal {
     #[default]
     None,
     Inventory,
+    Crew,
     Pause,
     Settings,
     Help,
     Log,
+}
+
+/// Inventory screen tab (touch layout shows one pane at a time).
+#[derive(Default, Clone, Copy, PartialEq, Eq, Debug)]
+pub enum InvTab {
+    #[default]
+    Items,
+    Sheet,
+}
+
+#[derive(Default, Clone, Copy, PartialEq, Eq, Debug)]
+pub enum InvFilter {
+    #[default]
+    All,
+    Weapons,
+    Armor,
+    Sigils,
+    Cyber,
+    Gear,
+}
+
+/// Combat action tabs on the touch layout.
+#[derive(Default, Clone, Copy, PartialEq, Eq, Debug)]
+pub enum CombatTab {
+    #[default]
+    Attack,
+    Sigils,
+    Items,
+}
+
+#[derive(Default, Clone, Copy, PartialEq, Eq, Debug)]
+pub enum ShopTab {
+    #[default]
+    Buy,
+    Sell,
 }
 
 #[derive(Default, Clone, Copy, PartialEq, Eq, Debug)]
@@ -55,6 +95,12 @@ pub enum SettingAct {
     Music(f32),
     Sfx(f32),
     Scale(f32),
+    TextScale(f32),
+    Readable,
+    Shake,
+    Flash,
+    Dpad,
+    FastCombat,
     Fullscreen,
     ReduceMotion,
     ShowRolls,
@@ -75,7 +121,18 @@ pub enum CreateAct {
     Exploding,
     Crits,
     Start,
+    /// Back: previous creation step, or leave creation from the first step.
     Back,
+    /// Touch creation flow: go to a step (0 = crew & rules, 1..=n = hero n, n+1 = review).
+    Step(usize),
+    SetArchetype(usize, Archetype),
+    SetDifficulty(Difficulty),
+    /// On-screen keyboard for name entry.
+    OpenKeys(usize),
+    Key(char),
+    Backspace,
+    ClearName,
+    CloseKeys,
 }
 
 #[derive(Component, Clone, Debug)]
@@ -98,6 +155,21 @@ pub enum UiAct {
     Recruit,
     Abandon,
     DismissTip,
+    /// Android back / Escape: close the topmost thing.
+    Back,
+    /// Ask for confirmation before running the inner action.
+    Ask(String, Box<UiAct>),
+    ConfirmYes,
+    ConfirmNo,
+    /// Tap-to-move to an explored tile.
+    GoTo(Pos),
+    MapRecenter,
+    MapZoom(f32),
+    InvTab(InvTab),
+    InvFilter(InvFilter),
+    CombatTab(CombatTab),
+    ShopTab(ShopTab),
+    Log,
 }
 
 #[derive(Resource, Default)]
@@ -117,6 +189,13 @@ pub struct Ui {
     pub shop_hero: usize,
     pub help_page: usize,
     pub tip: Option<(String, String)>,
+    pub confirm: Option<(String, UiAct)>,
+    pub inv_tab: InvTab,
+    pub inv_filter: InvFilter,
+    pub combat_tab: CombatTab,
+    pub shop_tab: ShopTab,
+    /// Tap-to-move route being walked.
+    pub route: VecDeque<Dir>,
     /// Presentation events from the last action, consumed by the FX layer after rebuild.
     pub fx: Vec<Event>,
     /// Recording finished runs only once.
@@ -171,7 +250,7 @@ pub fn button_sel(
             flex_direction: FlexDirection::Column,
             justify_content: JustifyContent::Center,
             align_items: AlignItems::Stretch,
-            min_height: px(TOUCH),
+            min_height: px(touch()),
             flex_shrink: 0.0,
             padding: UiRect::axes(px(10), px(3)),
             border: UiRect::all(px(1)),
@@ -214,8 +293,8 @@ pub fn icon_button(
         btn,
         act,
         Node {
-            min_width: px(TOUCH),
-            min_height: px(TOUCH),
+            min_width: px(touch()),
+            min_height: px(touch()),
             flex_shrink: 0.0,
             justify_content: JustifyContent::Center,
             align_items: AlignItems::Center,
@@ -275,22 +354,16 @@ fn on_activate(
     acts: Query<&UiAct>,
     mut pending: ResMut<Pending>,
     mut audio: ResMut<Audio>,
+    mut guard: ResMut<DragGuard>,
+    time: Res<Time>,
 ) {
     if let Ok(a) = acts.get(ev.entity) {
+        // A drag (scroll/pan) or a pinch must never act as a tap.
+        if guard.swallow(time.elapsed_secs()) {
+            return;
+        }
         pending.0.push(a.clone());
         audio.play(Sfx::Click);
-    }
-}
-
-/// Touch-drag scrolling for scroll areas (mouse wheel is handled by `ScrollArea` itself).
-fn on_drag_scroll(
-    mut ev: On<PointerDrag>,
-    mut areas: Query<&mut ScrollPosition, With<ScrollArea>>,
-) {
-    // The event bubbles up the hierarchy; scroll the first scroll area it reaches.
-    if let Ok(mut sp) = areas.get_mut(ev.entity) {
-        sp.y = (sp.y - ev.delta.y).max(0.0);
-        ev.propagate(false);
     }
 }
 
@@ -306,18 +379,24 @@ fn process_acts(
     mut next: ResMut<NextState<Screen>>,
     mut audio: ResMut<Audio>,
     mut exit: MessageWriter<AppExit>,
+    state: Res<State<Screen>>,
+    mut cam: ResMut<MapCam>,
 ) {
     if pending.0.is_empty() {
         return;
     }
-    let acts = std::mem::take(&mut pending.0);
-    for act in acts {
+    let mut acts: VecDeque<UiAct> = std::mem::take(&mut pending.0).into();
+    while let Some(act) = acts.pop_front() {
         ui.dirty = true;
         match act {
             UiAct::Game(action) => {
                 let Some(game) = session.game.as_mut() else {
                     continue;
                 };
+                ui.confirm = None;
+                if !matches!(action, Action::Move(_)) {
+                    ui.route.clear();
+                }
                 let was_combat = matches!(game.phase, Phase::Combat(_));
                 ui.inv_sel = None;
                 game.apply(action);
@@ -388,8 +467,18 @@ fn process_acts(
                 exit.write(AppExit::Success);
             }
             UiAct::Modal(m) => {
+                audio.play(if m == Modal::None {
+                    Sfx::UiBack
+                } else {
+                    Sfx::UiOpen
+                });
                 ui.modal = m;
-                if m == Modal::Inventory {
+                if matches!(m, Modal::Inventory | Modal::Crew) {
+                    ui.inv_tab = if m == Modal::Crew {
+                        InvTab::Sheet
+                    } else {
+                        InvTab::Items
+                    };
                     let leader = session.game.as_ref().map(|g| g.leader_index()).unwrap_or(0);
                     ui.inv_hero = leader;
                     ui.inv_sel = None;
@@ -412,6 +501,15 @@ fn process_acts(
                     SettingAct::Scale(d) => {
                         settings.ui_scale = (settings.ui_scale + d).clamp(0.8, 1.5)
                     }
+                    SettingAct::TextScale(d) => {
+                        settings.text_scale = ((settings.text_scale + d) * 10.0).round() / 10.0;
+                        settings.text_scale = settings.text_scale.clamp(0.8, 1.6);
+                    }
+                    SettingAct::Readable => settings.readable_font = !settings.readable_font,
+                    SettingAct::Shake => settings.screen_shake = !settings.screen_shake,
+                    SettingAct::Flash => settings.reduce_flash = !settings.reduce_flash,
+                    SettingAct::Dpad => settings.dpad = !settings.dpad,
+                    SettingAct::FastCombat => settings.fast_combat = !settings.fast_combat,
                     SettingAct::Fullscreen => settings.fullscreen = !settings.fullscreen,
                     SettingAct::ReduceMotion => settings.reduce_motion = !settings.reduce_motion,
                     SettingAct::ShowRolls => settings.show_rolls = !settings.show_rolls,
@@ -458,6 +556,56 @@ fn process_acts(
                     settings.save();
                 }
             }
+            UiAct::Back => {
+                if ui.confirm.is_some() {
+                    ui.confirm = None;
+                } else {
+                    match *state.get() {
+                        Screen::Menu => {
+                            if ui.menu != MenuPage::Main {
+                                ui.menu = MenuPage::Main;
+                            }
+                        }
+                        Screen::Create => acts.push_back(UiAct::Create(CreateAct::Back)),
+                        Screen::Play => {
+                            ui.modal = match ui.modal {
+                                Modal::None => Modal::Pause,
+                                Modal::Settings | Modal::Help => Modal::Pause,
+                                Modal::Inventory if ui.inv_sel.is_some() => {
+                                    ui.inv_sel = None;
+                                    Modal::Inventory
+                                }
+                                _ => Modal::None,
+                            };
+                        }
+                    }
+                }
+            }
+            UiAct::Ask(msg, inner) => ui.confirm = Some((msg, *inner)),
+            UiAct::ConfirmYes => {
+                if let Some((_, inner)) = ui.confirm.take() {
+                    acts.push_back(inner);
+                }
+            }
+            UiAct::ConfirmNo => ui.confirm = None,
+            UiAct::GoTo(to) => {
+                if let Some(g) = session.game.as_ref()
+                    && matches!(g.phase, Phase::Exploring)
+                {
+                    ui.route = gesture::plan_walk(g, to).into();
+                    // Take the first step now; `route_step` walks the rest.
+                    if let Some(d) = ui.route.pop_front() {
+                        acts.push_back(UiAct::Game(Action::Move(d)));
+                    }
+                }
+            }
+            UiAct::MapRecenter => cam.recenter(),
+            UiAct::MapZoom(k) => cam.zoom_by(k),
+            UiAct::InvTab(t) => ui.inv_tab = t,
+            UiAct::InvFilter(f) => ui.inv_filter = f,
+            UiAct::CombatTab(t) => ui.combat_tab = t,
+            UiAct::ShopTab(t) => ui.shop_tab = t,
+            UiAct::Log => ui.modal = Modal::Log,
         }
     }
 }
@@ -502,10 +650,10 @@ pub fn sfx_for(e: &Event) -> Option<Sfx> {
         Event::EnemyDied { .. } => Sfx::EnemyDie,
         Event::HeroHurt { .. } => Sfx::HeroHurt,
         Event::HeroDodged { .. } => Sfx::Miss,
-        Event::HeroHealed { .. } => Sfx::Drink,
+        Event::HeroHealed { .. } => Sfx::Heal,
         Event::HeroDied { .. } => Sfx::HeroDie,
         Event::Sigil => Sfx::Spell,
-        Event::Drink => Sfx::Drink,
+        Event::Drink => Sfx::Heal,
         Event::DoorOpened => Sfx::DoorOpen,
         Event::DoorLocked => Sfx::DoorLocked,
         Event::Unlocked => Sfx::Unlock,
@@ -535,29 +683,21 @@ fn keyboard(
             continue;
         }
         let back = matches!(k.key_code, KeyCode::Escape | KeyCode::BrowserBack);
+        if back && !matches!(*state.get(), Screen::Create) {
+            pending.0.push(UiAct::Back);
+            continue;
+        }
         match *state.get() {
             Screen::Create => {
                 if creation.typing(&k.logical_key) {
                     pending.0.push(UiAct::Modal(Modal::None)); // forces a redraw
                 } else if back {
-                    pending.0.push(UiAct::Create(CreateAct::Back));
+                    pending.0.push(UiAct::Back);
                 }
             }
-            Screen::Menu => {
-                if back && ui.menu != MenuPage::Main {
-                    pending.0.push(UiAct::Menu(MenuPage::Main));
-                }
-            }
+            Screen::Menu => {}
             Screen::Play => {
-                if back {
-                    pending.0.push(UiAct::Modal(if ui.modal == Modal::None {
-                        Modal::Pause
-                    } else {
-                        Modal::None
-                    }));
-                    continue;
-                }
-                if ui.modal != Modal::None {
+                if ui.modal != Modal::None || ui.confirm.is_some() {
                     continue;
                 }
                 let Some(g) = &session.game else { continue };
@@ -646,16 +786,12 @@ fn play_shortcut(g: &Game, ui: &Ui, k: &KeyboardInput) -> Option<UiAct> {
 
 // ---- Window, scale, lifecycle ----------------------------------------------------------------
 
-fn fit_ui_scale(
-    windows: Query<&Window, With<PrimaryWindow>>,
-    settings: Res<Settings>,
-    mut scale: ResMut<UiScale>,
-) {
-    let Ok(w) = windows.single() else { return };
-    let fit = (w.width() / CANVAS.x).min(w.height() / CANVAS.y).max(0.3);
-    let s = fit * settings.ui_scale;
-    if (scale.0 - s).abs() > 0.001 {
-        scale.0 = s;
+/// Push accessibility settings into the theme (text size, font) and redraw when they change.
+fn apply_accessibility(settings: Res<Settings>, mut ui: ResMut<Ui>) {
+    if settings.is_changed() {
+        crate::theme::set_text_scale(settings.text_scale);
+        crate::theme::set_readable(settings.readable_font);
+        ui.dirty = true;
     }
 }
 
@@ -711,7 +847,14 @@ fn choose_music(state: Res<State<Screen>>, session: Res<Session>, mut audio: Res
                 Track::Combat
             }
         }
-        (Screen::Play, _) => Track::Explore,
+        (Screen::Play, _) => match session.game.as_ref().map(|g| g.dungeon.depth) {
+            Some(1) => Track::Sump,
+            Some(2) => Track::Foundry,
+            Some(3) => Track::Archive,
+            Some(4) => Track::Cathedral,
+            Some(_) => Track::Heartwell,
+            None => Track::Explore,
+        },
         _ => Track::Menu,
     };
     if audio.want != Some(want) {
@@ -759,7 +902,11 @@ impl Plugin for UiPlugin {
             .init_resource::<Pending>()
             .insert_resource(crate::create::Creation::new(false))
             .add_observer(on_activate)
-            .add_observer(on_drag_scroll)
+            .add_observer(crate::gesture::on_drag)
+            .add_observer(crate::gesture::on_press)
+            .init_resource::<DragGuard>()
+            .init_resource::<MapCam>()
+            .init_resource::<Layout>()
             .add_systems(OnEnter(Screen::Menu), mark_dirty)
             .add_systems(OnEnter(Screen::Create), mark_dirty)
             .add_systems(OnEnter(Screen::Play), mark_dirty)
@@ -771,7 +918,11 @@ impl Plugin for UiPlugin {
                     on_resize,
                     choose_music,
                     lifecycle,
-                    fit_ui_scale,
+                    crate::layout::update_layout,
+                    apply_accessibility,
+                    crate::gesture::route_step,
+                    crate::gesture::zoom_input,
+                    crate::gesture::apply_map_cam,
                     apply_window_mode,
                     crate::menu::rebuild_menu.run_if(in_state(Screen::Menu)),
                     crate::create::rebuild_create.run_if(in_state(Screen::Create)),

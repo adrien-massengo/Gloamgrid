@@ -184,6 +184,13 @@ impl Game {
     pub fn make_monster_group(&mut self, id: u8) -> Vec<Enemy> {
         let def = bestiary::monster(id).unwrap_or(&bestiary::MONSTERS[0]);
         let n = (self.rng.roll_total(def.quantity).max(1) as usize).min(8);
+        // Smaller crews meet smaller packs (v1.1 balance): solo delvers face half, duos three quarters.
+        let n = match self.living_heroes().len() {
+            0 | 1 => n.div_ceil(2),
+            2 => (n * 3).div_ceil(4),
+            _ => n,
+        }
+        .max(1);
         (0..n)
             .map(|i| {
                 let mut e = self.make_monster(id);
@@ -198,7 +205,14 @@ impl Game {
     pub fn make_boss(&mut self, id: u8) -> Enemy {
         let def = bestiary::boss(id).unwrap_or(&bestiary::BOSSES[0]);
         let id = if bestiary::boss(id).is_some() { id } else { 0 };
-        let hp = def.hp + self.hp_scaling(true);
+        // Bosses are tuned for a crew of three: thin them for smaller crews (v1.1 balance).
+        let base = def.hp + self.hp_scaling(true);
+        let hp = match self.living_heroes().len() {
+            0 | 1 => (base * 11 + 19) / 20 * 1,
+            2 => (base * 3 + 3) / 4,
+            _ => base,
+        }
+        .max(1);
         let uid = self.next_uid();
         Enemy {
             uid,
@@ -564,6 +578,24 @@ impl Game {
                 );
                 if tile_encounter && let Some(t) = self.dungeon.tile_mut(pos) {
                     t.encounter = crate::encounter::Encounter::Cleared;
+                }
+                // Catching your breath: survivors recover a little after every won fight, so a
+                // careful crew is never left with no way to recover but consumables.
+                let breather = if self.rules.difficulty == crate::game::Difficulty::Rookie {
+                    2
+                } else {
+                    1
+                };
+                let mut healed = false;
+                for h in self
+                    .heroes
+                    .iter_mut()
+                    .filter(|h| h.alive && h.hp < h.max_hp)
+                {
+                    healed |= h.heal(breather) > 0;
+                }
+                if healed {
+                    self.log(Tone::Info, "The crew catches its breath.".into());
                 }
             }
             CombatResult::Escaped => {
