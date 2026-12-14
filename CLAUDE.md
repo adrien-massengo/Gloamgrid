@@ -50,12 +50,33 @@ All content, names, art and audio are original. Never import names, text, art or
 another game or franchise; never use generative-AI imagery or paid assets. Do not commit research
 material, PDFs, keystores, secrets, `dist/`, `target/`. Keep `docs/ASSET_PROVENANCE.md` accurate.
 
-## Git and release policy
-Private repo `adrien-massengo/Gloamgrid`, branch `main`. Commit coherent units; push at milestones.
-Never force-push or rewrite history; never move tags. Repository visibility is the owner's decision
-only — never change it. Releases ship Windows ZIP + debug-signed APK + `SHA256SUMS.txt` +
-`THIRD_PARTY_NOTICES.txt`. No public release, storefront upload, paid service or production signing
-key without separate authorisation. No licence is applied unilaterally (see `docs/LICENSING.md`).
+## Git, licences and release policy
+Repo `adrien-massengo/Gloamgrid`, branch `main`. Commit coherent units; push at milestones. Never
+force-push or rewrite history; never move tags. As of v1.1.0 the repo is PUBLIC by the owner's explicit
+authorisation (mandate for v1.1.0, applies only to this repo). Do not change visibility again without new
+authorisation. **`adrien-massengo/Digital_Grotten` must never be modified, published or touched.**
+Licences (see `docs/LICENSING.md`): code `MIT OR Apache-2.0`; creative content `CC BY 4.0`; the name
+Gloamgrid, logo and icon-as-branding reserved; fonts OFL. Releases ship Windows ZIP + debug-signed APK +
+`SHA256SUMS.txt` + `THIRD_PARTY_NOTICES.txt` (regenerate with the script). No storefront upload, paid
+service or production signing key without separate authorisation. v1.0.0 was unlicensed/private.
+
+## Responsive UI (v1.1)
+`gloam_game/src/layout.rs` picks `Class::Phone` (portrait/narrow, 360-unit canvas, >=48dp touch targets),
+`Class::Wide` (desktop/landscape) and `compact` (short landscape). Screens branch on `ctx.lay`/`Res<Layout>`,
+never on platform. `gesture.rs` = tap-vs-drag guard, map pan/zoom, tap-to-move routes. `widgets.rs` = shared
+components. Android back = `UiAct::Back`. Text size/font via `theme` statics driven by `Settings`.
+Both orientations supported on Android (`fullSensor`). Safe-area insets come from `content_rect()` plus conservative
+constants. Test layouts with `GLOAMGRID_WINDOW=WxH` + `GLOAMGRID_AUTOPILOT` + `GLOAMGRID_DATA_DIR` (desktop
+simulation only, not Android evidence).
+
+## Saves
+`Game::to_save/from_save` are versioned (`SAVE_VERSION`); persisted structs only gain `#[serde(default)]` fields.
+Fixture test: `crates/gloam_core/tests/save_compat.rs` (a v1.0.0 save). Saves keep a `.bak`; unreadable saves are
+copied to `expedition.unreadable.json`, never deleted.
+
+## Balance harness
+`cargo run -p gloam_core --release --example balance -- --seeds 300` (heuristic bot; automated, provisional — no
+human playtesting). Record model usage in `docs/MODEL_USAGE.md`.
 
 ## Autonomy
 Do not ask for approval on routine creative/technical decisions. Escalate only for authentication,

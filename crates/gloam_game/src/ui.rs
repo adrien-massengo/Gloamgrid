@@ -113,7 +113,6 @@ pub enum CreateAct {
     Reroll(usize),
     Look(usize),
     Name(usize),
-    Archetype(usize),
     Swap(usize, Ability),
     Focus(usize),
     Difficulty,
@@ -169,7 +168,6 @@ pub enum UiAct {
     InvFilter(InvFilter),
     CombatTab(CombatTab),
     ShopTab(ShopTab),
-    Log,
 }
 
 #[derive(Resource, Default)]
@@ -605,7 +603,6 @@ fn process_acts(
             UiAct::InvFilter(f) => ui.inv_filter = f,
             UiAct::CombatTab(t) => ui.combat_tab = t,
             UiAct::ShopTab(t) => ui.shop_tab = t,
-            UiAct::Log => ui.modal = Modal::Log,
         }
     }
 }

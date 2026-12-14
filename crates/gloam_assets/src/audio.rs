@@ -38,10 +38,16 @@ pub enum Sfx {
     Defeat,
     BossReveal,
     Dice,
+    Crit,
+    Shield,
+    Heal,
+    UiOpen,
+    UiBack,
+    Tech,
 }
 
 impl Sfx {
-    pub const ALL: [Sfx; 20] = [
+    pub const ALL: [Sfx; 26] = [
         Sfx::Click,
         Sfx::Step,
         Sfx::DoorOpen,
@@ -62,6 +68,12 @@ impl Sfx {
         Sfx::Defeat,
         Sfx::BossReveal,
         Sfx::Dice,
+        Sfx::Crit,
+        Sfx::Shield,
+        Sfx::Heal,
+        Sfx::UiOpen,
+        Sfx::UiBack,
+        Sfx::Tech,
     ];
 }
 
@@ -72,10 +84,26 @@ pub enum Track {
     Explore,
     Combat,
     Boss,
+    /// Sector themes (Sump Terraces, Foundry Veins, Archive Annex, Lattice Cathedral, Heartwell).
+    Sump,
+    Foundry,
+    Archive,
+    Cathedral,
+    Heartwell,
 }
 
 impl Track {
-    pub const ALL: [Track; 4] = [Track::Menu, Track::Explore, Track::Combat, Track::Boss];
+    pub const ALL: [Track; 9] = [
+        Track::Menu,
+        Track::Explore,
+        Track::Combat,
+        Track::Boss,
+        Track::Sump,
+        Track::Foundry,
+        Track::Archive,
+        Track::Cathedral,
+        Track::Heartwell,
+    ];
 }
 
 /// Complete RIFF/WAVE file (PCM, 16-bit, mono, 22050 Hz) for a sound effect.
@@ -91,6 +119,11 @@ pub fn music_wav(t: Track) -> Vec<u8> {
         Track::Explore => track_explore(),
         Track::Combat => track_combat(),
         Track::Boss => track_boss(),
+        Track::Sump => track_sump(),
+        Track::Foundry => track_foundry(),
+        Track::Archive => track_archive(),
+        Track::Cathedral => track_cathedral(),
+        Track::Heartwell => track_heartwell(),
     };
     master(data, &m)
 }
@@ -574,14 +607,17 @@ struct Master {
     sfx: bool,
 }
 
-const MUSIC_MASTER: Master = Master {
-    target_db: -20.0,
-    bits: 12,
-    hold: 1,
-    fade_in: 0.0,
-    fade_out: 0.0,
-    sfx: false,
-};
+/// Music mastering: RMS-normalised to `target_db`, then soft-limited (peak < 0.88).
+fn music_master(target_db: f32) -> Master {
+    Master {
+        target_db,
+        bits: 12,
+        hold: 1,
+        fade_in: 0.0,
+        fade_out: 0.0,
+        sfx: false,
+    }
+}
 
 fn sfx_master(bits: u32, hold: usize) -> Master {
     Master {
@@ -746,7 +782,7 @@ fn sfx_render(s: Sfx) -> (Vec<f32>, Master) {
         Sfx::DoorLocked => (0.5, 9, 2),
         Sfx::Unlock => (0.6, 10, 1),
         Sfx::Hit => (0.22, 9, 2),
-        Sfx::HeroHurt => (0.34, 7, 3),
+        Sfx::HeroHurt => (0.34, 8, 2),
         Sfx::Miss => (0.38, 10, 2),
         Sfx::EnemyDie => (0.65, 8, 2),
         Sfx::HeroDie => (0.9, 9, 1),
@@ -760,6 +796,12 @@ fn sfx_render(s: Sfx) -> (Vec<f32>, Master) {
         Sfx::Defeat => (0.9, 10, 1),
         Sfx::BossReveal => (0.9, 9, 2),
         Sfx::Dice => (0.5, 9, 1),
+        Sfx::Crit => (0.35, 9, 2),
+        Sfx::Shield => (0.7, 10, 1),
+        Sfx::Heal => (0.7, 10, 1),
+        Sfx::UiOpen => (0.12, 10, 1),
+        Sfx::UiBack => (0.14, 10, 1),
+        Sfx::Tech => (0.3, 9, 2),
     };
     let mut b = Buf::one_shot(len);
     match s {
@@ -883,8 +925,11 @@ fn sfx_render(s: Sfx) -> (Vec<f32>, Master) {
             metal(&mut b, 0.36, 1320.0, 0.07, 0.25);
         }
         Sfx::Hit => {
-            // Impact thump with a crunch of band-passed noise and a driven square body.
-            b.voice(0.0, &thud(170.0, 40.0, 0.16, 1.0));
+            // Impact thump with a crunch of band-passed noise and a driven square body. Pitch
+            // of the body is jittered a few percent per asset so repeated hits do not sound cloned.
+            let j = r.range(0.96, 1.04);
+            b.voice(0.0, &thud(170.0 * j, 40.0, 0.16, 1.0));
+            b.voice(0.0, &thud(62.0, 36.0, 0.12, 0.4));
             b.voice(
                 0.0,
                 &Voice {
@@ -892,7 +937,7 @@ fn sfx_render(s: Sfx) -> (Vec<f32>, Master) {
                     tau: 0.03,
                     rel: 0.02,
                     cut0: 900.0,
-                    ..tone(Wave::Square, 90.0, 0.06, 0.25)
+                    ..tone(Wave::Square, 90.0 * j, 0.06, 0.2)
                 },
             );
             b.noise(
@@ -926,7 +971,7 @@ fn sfx_render(s: Sfx) -> (Vec<f32>, Master) {
                     lfo_hz: 28.0,
                     lfo_depth: 0.4,
                     cut0: 1200.0,
-                    ..tone(Wave::Pulse, 150.0, 0.2, 0.25)
+                    ..tone(Wave::Pulse, 150.0, 0.2, 0.18)
                 },
             );
             b.noise(
@@ -939,9 +984,11 @@ fn sfx_render(s: Sfx) -> (Vec<f32>, Master) {
                 },
             );
             b.voice(0.0, &thud(120.0, 55.0, 0.1, 0.6));
+            b.voice(0.0, &thud(75.0, 40.0, 0.2, 0.45));
         }
         Sfx::Miss => {
-            // Air swish: a band-pass sweep falling away, with a tiny metallic tick.
+            // Air swish: a band-pass sweep falling away, a low body of wind under it and a tiny
+            // metallic tick.
             b.noise(
                 r,
                 0.0,
@@ -951,6 +998,17 @@ fn sfx_render(s: Sfx) -> (Vec<f32>, Master) {
                     c1: 500.0,
                     q: 2.5,
                     ..noise(Mode::Bp, 0.3, 1.0, 3000.0)
+                },
+            );
+            b.noise(
+                r,
+                0.0,
+                &Noise {
+                    att: 0.08,
+                    rel: 0.2,
+                    c1: 250.0,
+                    tau: 0.0,
+                    ..noise(Mode::Lp, 0.36, 0.35, 900.0)
                 },
             );
             metal(&mut b, 0.0, 1100.0, 0.008, 0.12);
@@ -983,6 +1041,16 @@ fn sfx_render(s: Sfx) -> (Vec<f32>, Master) {
                     tau: 0.15,
                     c1: 300.0,
                     ..noise(Mode::Lp, 0.4, 0.6, 1800.0)
+                },
+            );
+            // Sub drop under the crash for weight.
+            b.voice(
+                0.0,
+                &Voice {
+                    f1: 35.0,
+                    tau: 0.22,
+                    rel: 0.05,
+                    ..tone(Wave::Sine, 90.0, 0.42, 0.5)
                 },
             );
         }
@@ -1256,8 +1324,159 @@ fn sfx_render(s: Sfx) -> (Vec<f32>, Master) {
                 metal(&mut b, t, f, 0.01, 0.12 * a);
             }
         }
+        Sfx::Crit => {
+            // Hit body with an upward chirp and a bright metal shimmer on top.
+            b.voice(0.0, &thud(200.0, 45.0, 0.14, 0.9));
+            b.voice(0.0, &thud(70.0, 40.0, 0.12, 0.45));
+            b.voice(
+                0.0,
+                &Voice {
+                    f1: 2600.0,
+                    tau: 0.06,
+                    rel: 0.02,
+                    cut0: 3200.0,
+                    ..tone(Wave::Square, 1000.0, 0.12, 0.2)
+                },
+            );
+            metal(&mut b, 0.01, 1900.0, 0.03, 0.2);
+            b.noise(
+                r,
+                0.0,
+                &Noise {
+                    tau: 0.01,
+                    q: 1.5,
+                    ..noise(Mode::Bp, 0.04, 0.6, 3500.0)
+                },
+            );
+        }
+        Sfx::Shield => {
+            // Energy barrier raising: a rising band-passed swell, a low hum gliding up and a
+            // glassy pair of lumen chimes on top.
+            b.noise(
+                r,
+                0.0,
+                &Noise {
+                    att: 0.3,
+                    rel: 0.12,
+                    c1: 3000.0,
+                    q: 3.0,
+                    ..noise(Mode::Bp, 0.45, 0.5, 800.0)
+                },
+            );
+            b.voice(
+                0.0,
+                &Voice {
+                    f1: 220.0,
+                    att: 0.12,
+                    rel: 0.12,
+                    cut0: 900.0,
+                    ..tone(Wave::Sine, 110.0, 0.45, 0.3)
+                },
+            );
+            b.voice(0.18, &bell(midi(84), 0.45, 0.18));
+            b.voice(0.3, &bell(midi(91), 0.4, 0.1));
+        }
+        Sfx::Heal => {
+            // Warm rising triad: soft triangle body under sine chimes, C major, fading in.
+            for (i, n) in [72, 76, 79, 84].into_iter().enumerate() {
+                let t = i as f32 * 0.09;
+                b.voice(
+                    t,
+                    &Voice {
+                        att: 0.02,
+                        tau: 0.3,
+                        rel: 0.1,
+                        ..tone(Wave::Sine, midi(n), 0.45, 0.28)
+                    },
+                );
+                b.voice(
+                    t,
+                    &Voice {
+                        att: 0.03,
+                        tau: 0.3,
+                        rel: 0.1,
+                        ..tone(Wave::Tri, midi(n - 12), 0.45, 0.14)
+                    },
+                );
+            }
+            b.noise(
+                r,
+                0.0,
+                &Noise {
+                    att: 0.1,
+                    rel: 0.2,
+                    q: 2.0,
+                    ..noise(Mode::Bp, 0.5, 0.05, 4000.0)
+                },
+            );
+        }
+        Sfx::UiOpen => {
+            // Quiet upward blip: a short square with a tick of grit.
+            b.voice(
+                0.0,
+                &Voice {
+                    f1: 1320.0,
+                    tau: 0.02,
+                    rel: 0.01,
+                    cut0: 3000.0,
+                    ..tone(Wave::Square, 880.0, 0.06, 0.16)
+                },
+            );
+            hat(&mut b, r, 0.0, 0.003, 0.05);
+        }
+        Sfx::UiBack => {
+            // Quiet downward blip, a fifth lower than the open cue.
+            b.voice(
+                0.0,
+                &Voice {
+                    f1: 440.0,
+                    tau: 0.025,
+                    rel: 0.01,
+                    cut0: 2400.0,
+                    ..tone(Wave::Square, 660.0, 0.08, 0.16)
+                },
+            );
+            hat(&mut b, r, 0.0, 0.003, 0.04);
+        }
+        Sfx::Tech => {
+            // Clean digital attack zap: a fast square laser sweep over a pulsed buzz and a
+            // crisp click. Deliberately plain next to the chip-run lumen spell.
+            b.voice(
+                0.0,
+                &Voice {
+                    f1: 200.0,
+                    tau: 0.1,
+                    cut0: 3500.0,
+                    cut1: 600.0,
+                    ..tone(Wave::Square, 2000.0, 0.22, 0.3)
+                },
+            );
+            b.voice(
+                0.0,
+                &Voice {
+                    f1: 900.0,
+                    tau: 0.12,
+                    lfo_hz: 60.0,
+                    lfo_depth: 0.5,
+                    cut0: 1800.0,
+                    ..tone(Wave::Pulse, 1200.0, 0.2, 0.12)
+                },
+            );
+            b.noise(
+                r,
+                0.0,
+                &Noise {
+                    tau: 0.004,
+                    ..noise(Mode::Hp, 0.01, 0.4, 3000.0)
+                },
+            );
+        }
     }
-    (b.data, sfx_master(bits, hold))
+    let mut m = sfx_master(bits, hold);
+    if matches!(s, Sfx::UiOpen | Sfx::UiBack) {
+        m.target_db = -21.0; // quiet UI cues
+    }
+    (b.data, m)
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -1345,7 +1564,7 @@ fn track_menu() -> (Vec<f32>, Master) {
         damp: 0.35,
     };
     space(&mut b.data, &fx);
-    (b.data, MUSIC_MASTER)
+    (b.data, music_master(-20.0))
 }
 
 /// Explore: tense 16th-note filtered bass pulse on D phrygian, slow pad, dissonant arps and
@@ -1434,7 +1653,7 @@ fn track_explore() -> (Vec<f32>, Master) {
         damp: 0.4,
     };
     space(&mut b.data, &fx);
-    (b.data, MUSIC_MASTER)
+    (b.data, music_master(-20.0))
 }
 
 /// Combat: driving industrial loop. Gated 16th bass ostinato, four-on-the-floor kick, noise
@@ -1553,7 +1772,7 @@ fn track_combat() -> (Vec<f32>, Master) {
         damp: 0.5,
     };
     space(&mut b.data, &fx);
-    (b.data, MUSIC_MASTER)
+    (b.data, music_master(-19.0))
 }
 
 /// Boss: heavier and lower at 100 BPM, 16 bars. Detuned saw-choir drone, tom hits, a tritone
@@ -1698,5 +1917,561 @@ fn track_boss() -> (Vec<f32>, Master) {
         damp: 0.5,
     };
     space(&mut b.data, &fx);
-    (b.data, MUSIC_MASTER)
+    (b.data, music_master(-19.0))
+}
+
+// ---------------------------------------------------------------------------------------------
+// Sector themes. Each loop is built from four distinct sections (varied by the per-track seeded
+// RNG) and every voice is allowed to wrap past the loop end, so the seam is seamless.
+// ---------------------------------------------------------------------------------------------
+
+fn rms_of(s: &[f32]) -> f32 {
+    (s.iter().map(|x| x * x).sum::<f32>() / s.len().max(1) as f32).sqrt()
+}
+
+/// Uniform random pick from a non-empty slice, using the track's seeded RNG.
+fn choose<T: Copy>(rng: &mut Rng, xs: &[T]) -> T {
+    xs[(rng.uniform() * xs.len() as f32) as usize % xs.len()]
+}
+
+/// Adds `src * gain` into `dst` (equal lengths).
+fn mix_into(dst: &mut [f32], src: &[f32], gain: f32) {
+    for (d, s) in dst.iter_mut().zip(src) {
+        *d += s * gain;
+    }
+}
+
+/// Water drip: a sine that drops in pitch and dies within a fifth of a second.
+fn drip(b: &mut Buf, t: f32, f: f32, amp: f32) {
+    b.voice(
+        t,
+        &Voice {
+            f1: f * 0.7,
+            tau: 0.035,
+            rel: 0.02,
+            ..tone(Wave::Sine, f, 0.22, amp)
+        },
+    );
+}
+
+/// Bubble breaking the surface: a short sine glide.
+fn bubble(b: &mut Buf, t: f32, amp: f32) {
+    b.voice(
+        t,
+        &Voice {
+            f1: 120.0,
+            tau: 0.05,
+            rel: 0.02,
+            ..tone(Wave::Sine, 210.0, 0.15, amp)
+        },
+    );
+}
+
+/// Clock tick: a very short sine with a soft attack.
+fn tick(b: &mut Buf, t: f32, f: f32, amp: f32) {
+    b.voice(
+        t,
+        &Voice {
+            att: 0.0008,
+            tau: 0.006,
+            rel: 0.003,
+            ..tone(Wave::Sine, f, 0.03, amp)
+        },
+    );
+}
+
+/// Heartbeat thumps ("lub" and "dub").
+fn lub(b: &mut Buf, t: f32, amp: f32) {
+    b.voice(t, &thud(78.0, 42.0, 0.14, amp));
+}
+fn dub(b: &mut Buf, t: f32, amp: f32) {
+    b.voice(t, &thud(64.0, 40.0, 0.1, amp));
+}
+
+#[derive(Clone, Copy)]
+enum Vowel {
+    Ah,
+    Oo,
+    Ee,
+}
+
+/// Two band-pass formant peaks (vocal tract) applied to a looped buffer. The filters run over the
+/// loop twice with state carried and the second pass kept, so the seam stays continuous. Output
+/// is scaled back to the input RMS so a vowel does not change the level.
+fn formant(src: &[f32], v: Vowel) -> Vec<f32> {
+    let (f1, f2) = match v {
+        Vowel::Ah => (730.0, 1220.0),
+        Vowel::Oo => (330.0, 870.0),
+        Vowel::Ee => (400.0, 2300.0),
+    };
+    let mut s1 = Svf::default();
+    let mut s2 = Svf::default();
+    let mut out = vec![0.0; src.len()];
+    for pass in 0..2 {
+        for (i, &x) in src.iter().enumerate() {
+            let y = s1.pick(x, f1, 8.0, Mode::Bp) + s2.pick(x, f2, 10.0, Mode::Bp);
+            if pass == 1 {
+                out[i] = y;
+            }
+        }
+    }
+    let (ri, ro) = (rms_of(src), rms_of(&out));
+    if ro > 1e-9 {
+        out.iter_mut().for_each(|x| *x *= ri / ro);
+    }
+    out
+}
+
+/// Sump Terraces: murky E-flat minor at 80 BPM over four 4-bar sections (48 s). A low sub, a heavy
+/// lowpassed pad, pentatonic water drips and bubbles. Sections thicken and thin the drips.
+fn track_sump() -> (Vec<f32>, Master) {
+    let beat = 60.0 / 80.0;
+    let sec = beat * 16.0;
+    let len = sec * 4.0;
+    let mut b = Buf::looped(len);
+    let mut rng = Rng::new(101);
+    // Sub on Eb1 and a murky lowpassed bed.
+    b.voice(0.0, &drone(Wave::Sine, midi(27), len, 0.35));
+    b.noise(
+        &mut rng,
+        0.0,
+        &Noise {
+            att: 0.0,
+            rel: 0.0,
+            q: 0.7,
+            ..noise(Mode::Lp, len, 0.04, 260.0)
+        },
+    );
+    // Ebm, Cb (B major), Abm, Bbm, one per section.
+    let chords: [[i32; 4]; 4] = [
+        [51, 54, 58, 63],
+        [47, 54, 59, 62],
+        [44, 51, 54, 59],
+        [46, 53, 58, 62],
+    ];
+    // Eb minor pentatonic for the drips.
+    const DRIP_SCALE: [i32; 5] = [63, 66, 68, 70, 73];
+    let drips = [7, 10, 5, 11];
+    let bubbles = [2, 2, 3, 1];
+    for s in 0..4 {
+        let t0 = s as f32 * sec;
+        pad(&mut b, t0, sec, 2.5, 2.5, &chords[s], 0.13, 300.0);
+        for _ in 0..drips[s] {
+            let n = choose(&mut rng, &DRIP_SCALE[..]) + if rng.uniform() < 0.3 { 12 } else { 0 };
+            drip(&mut b, t0 + rng.range(0.0, sec), midi(n), 0.16);
+        }
+        for _ in 0..bubbles[s] {
+            bubble(&mut b, t0 + rng.range(0.0, sec), 0.18);
+        }
+        if s == 2 {
+            b.voice(t0 + beat, &bell(midi(75), 3.5, 0.06));
+        }
+    }
+    let fx = Space {
+        echo_s: beat * 0.75,
+        echo_fb: 0.5,
+        echo_mix: 0.35,
+        rev_mix: 0.55,
+        rev_fb: 0.88,
+        damp: 0.45,
+    };
+    space(&mut b.data, &fx);
+    (b.data, music_master(-20.5))
+}
+
+/// Foundry Veins: industrial pulse in F minor at 128 BPM over four 8-bar sections (60 s). Pulse-wave
+/// piston bass, kicks, struck-metal hits and steam hiss. Sections change the groove, move the root
+/// to D-flat and finish in a filter-swept breakdown that riser-leads into the loop restart.
+fn track_foundry() -> (Vec<f32>, Master) {
+    let beat = 60.0 / 128.0;
+    let bar = beat * 4.0;
+    let sec = bar * 8.0;
+    let len = sec * 4.0;
+    let step = beat / 4.0;
+    let mut b = Buf::looped(len);
+    let mut rng = Rng::new(202);
+    const R: i32 = -99; // rest
+    const PISTON_A: [i32; 16] = [0, R, 0, R, 12, R, 0, R, 0, R, 0, R, 12, R, 3, R];
+    const PISTON_B: [i32; 16] = [0, R, 12, R, 0, R, 0, R, 0, R, 12, R, 0, R, 1, R];
+    let roots = [29, 29, 25, 32]; // F1, F1, Db1, Ab1
+    for s in 0..(32 * 16) {
+        let bi = s / 16;
+        let sec_i = bi / 8;
+        if sec_i == 3 && bi % 8 < 6 {
+            continue; // breakdown: bass drops out for six bars
+        }
+        let pat = if bi % 2 == 0 { &PISTON_A } else { &PISTON_B };
+        let n = roots[sec_i] + pat[s % 16];
+        if pat[s % 16] == R {
+            continue;
+        }
+        b.voice(
+            s as f32 * step,
+            &Voice {
+                att: 0.001,
+                tau: step * 0.6,
+                rel: 0.004,
+                cut0: 520.0,
+                cut1: 200.0,
+                ..tone(Wave::Pulse, midi(n), step * 0.85, 0.3)
+            },
+        );
+    }
+    for bi in 0..32 {
+        let sec_i = bi / 8;
+        let bib = bi % 8;
+        let t0 = bi as f32 * bar;
+        match sec_i {
+            0 => {
+                kick(&mut b, t0, 0.9);
+                kick(&mut b, t0 + 2.0 * beat, 0.8);
+                for e in 0..8 {
+                    hat(&mut b, &mut rng, t0 + e as f32 * beat * 0.5, 0.02, 0.035);
+                }
+                if bib == 4 {
+                    metal(&mut b, t0 + 8.0 * step, 1100.0, 0.012, 0.08);
+                }
+            }
+            1 => {
+                for k in 0..4 {
+                    kick(&mut b, t0 + k as f32 * beat, 0.85);
+                }
+                for (s, f) in [(6.0, 620.0), (14.0, 980.0)] {
+                    metal(&mut b, t0 + s * step, f, 0.02, 0.14);
+                }
+            }
+            2 => {
+                kick(&mut b, t0, 1.0);
+                kick(&mut b, t0 + 2.5 * beat, 0.6);
+                for (s, f) in [(3.0, 480.0), (10.0, 540.0), (14.0, 430.0)] {
+                    metal(&mut b, t0 + s * step, f, 0.03, 0.12);
+                }
+            }
+            _ => {
+                if bib >= 6 {
+                    kick(&mut b, t0, 0.9);
+                }
+                if bib == 6 {
+                    // Riser over the last two bars. It must finish inside the loop: a tail that
+                    // wraps past the end would land as a burst at the seam.
+                    b.noise(
+                        &mut rng,
+                        t0,
+                        &Noise {
+                            att: bar * 2.0 - 0.2,
+                            rel: 0.1,
+                            c1: 4000.0,
+                            q: 2.0,
+                            ..noise(Mode::Bp, bar * 2.0 - 0.2, 0.3, 300.0)
+                        },
+                    );
+                }
+            }
+        }
+        if bib % 2 == 1 {
+            b.noise(
+                &mut rng,
+                t0 + bar * 0.5,
+                &Noise {
+                    att: 0.2,
+                    rel: 0.2,
+                    ..noise(Mode::Hp, bar * 0.5, 0.04, 2800.0)
+                },
+            );
+        }
+    }
+    // Breakdown pad and a lumen bell marking the turn.
+    pad(
+        &mut b,
+        3.0 * sec,
+        sec,
+        3.0,
+        3.0,
+        &[41, 48, 53, 56],
+        0.07,
+        380.0,
+    );
+    b.voice(3.0 * sec + bar, &bell(midi(84), 1.5, 0.06));
+    let fx = Space {
+        echo_s: beat * 0.375,
+        echo_fb: 0.25,
+        echo_mix: 0.12,
+        rev_mix: 0.22,
+        rev_fb: 0.72,
+        damp: 0.5,
+    };
+    space(&mut b.data, &fx);
+    (b.data, music_master(-19.0))
+}
+
+/// Archive Annex: sparse glassy A-major pentatonic at 100 BPM over four 6-bar sections (58 s). A
+/// clock of ticks, FM-bell arpeggios that thin out and fill in, and a soft triangle pad.
+fn track_archive() -> (Vec<f32>, Master) {
+    let beat = 0.6;
+    let bar = beat * 4.0;
+    let sec = bar * 6.0;
+    let len = sec * 4.0;
+    let mut b = Buf::looped(len);
+    let mut rng = Rng::new(303);
+    b.voice(0.0, &drone(Wave::Tri, midi(45), len, 0.05));
+    // A, F#m, D, Asus2: triangle pad chords, one per section.
+    let chords: [[i32; 3]; 4] = [[57, 61, 64], [54, 57, 61], [50, 54, 57], [57, 59, 64]];
+    for (s, c) in chords.iter().enumerate() {
+        for &n in c {
+            b.voice(
+                s as f32 * sec,
+                &Voice {
+                    att: 1.2,
+                    rel: 1.5,
+                    cut0: 2000.0,
+                    lfo_hz: 0.05,
+                    lfo_depth: 0.2,
+                    ..tone(Wave::Tri, midi(n), sec, 0.05)
+                },
+            );
+        }
+    }
+    for bi in 0..24 {
+        let sec_i = bi / 6;
+        let bib = bi % 6;
+        let t0 = bi as f32 * bar;
+        // Clock: quarter-note ticks, eighth-note ticks in the busy sections, and a dropout at the
+        // end of the last section.
+        if sec_i == 3 && bib >= 4 {
+            continue;
+        }
+        let busy = sec_i == 1 || sec_i == 3;
+        for k in 0..8 {
+            if !busy && k % 2 == 1 {
+                continue;
+            }
+            let f = if (k / 2) % 2 == 0 { 2400.0 } else { 1800.0 };
+            tick(&mut b, t0 + k as f32 * beat * 0.5, f, 0.12);
+        }
+    }
+    // Arpeggios: each section has its own shape.
+    for bi in 0..24 {
+        let sec_i = bi / 6;
+        let bib = bi % 6;
+        let t0 = bi as f32 * bar;
+        match sec_i {
+            0 => {
+                for (k, n) in [81, 76, 73, 76].into_iter().enumerate() {
+                    b.voice(t0 + k as f32 * beat, &bell(midi(n), 1.1, 0.1));
+                }
+            }
+            1 => {
+                for k in 0..8 {
+                    if rng.uniform() < 0.3 {
+                        continue;
+                    }
+                    let n = choose(&mut rng, &[78, 76, 81, 73, 83][..]);
+                    b.voice(t0 + k as f32 * beat * 0.5, &bell(midi(n), 0.9, 0.08));
+                }
+            }
+            2 => {
+                if bib % 2 == 0 {
+                    for (k, n) in [69, 73, 76, 81, 85, 81, 76, 73].into_iter().enumerate() {
+                        b.voice(t0 + k as f32 * beat * 0.5, &bell(midi(n), 0.8, 0.08));
+                    }
+                }
+            }
+            _ => {
+                if bib < 4 {
+                    for (k, n) in [81, 78, 76, 73].into_iter().enumerate() {
+                        b.voice(t0 + k as f32 * beat, &bell(midi(n), 1.2, 0.09));
+                    }
+                }
+            }
+        }
+        if bib == 0 && sec_i % 2 == 0 {
+            b.voice(t0, &bell(midi(93), 2.5, 0.06));
+        }
+    }
+    let fx = Space {
+        echo_s: beat * 1.5,
+        echo_fb: 0.4,
+        echo_mix: 0.25,
+        rev_mix: 0.6,
+        rev_fb: 0.88,
+        damp: 0.3,
+    };
+    space(&mut b.data, &fx);
+    (b.data, music_master(-20.5))
+}
+
+/// Lattice Cathedral: vast slow Bb-major pads changing every two bars, a choir of detuned saws
+/// shaped by vowel formants, and sparse FM bells. 64 BPM over four 4-bar sections (60 s).
+fn track_cathedral() -> (Vec<f32>, Master) {
+    let beat = 60.0 / 64.0;
+    let bar = beat * 4.0;
+    let sec = bar * 4.0;
+    let len = sec * 4.0;
+    let mut b = Buf::looped(len);
+    let mut rng = Rng::new(404);
+    b.voice(0.0, &drone(Wave::Sine, midi(34), len, 0.18));
+    b.noise(
+        &mut rng,
+        0.0,
+        &Noise {
+            att: 0.0,
+            rel: 0.0,
+            q: 0.7,
+            ..noise(Mode::Lp, len, 0.02, 400.0)
+        },
+    );
+    // Eight chords, two bars each.
+    let chords: [[i32; 4]; 8] = [
+        [46, 53, 58, 62],
+        [43, 50, 58, 62],
+        [51, 55, 58, 62],
+        [41, 48, 55, 60],
+        [50, 53, 58, 65],
+        [38, 45, 50, 57],
+        [43, 50, 55, 58],
+        [41, 48, 53, 57],
+    ];
+    let vowels = [Vowel::Ah, Vowel::Oo, Vowel::Ee, Vowel::Ah];
+    #[allow(clippy::needless_range_loop)]
+    for s in 0..4 {
+        let mut choir = Buf::looped(len);
+        for c in 0..2 {
+            let ci = s * 2 + c;
+            let t = ci as f32 * 2.0 * bar;
+            pad(&mut b, t, 2.0 * bar, 3.0, 3.0, &chords[ci], 0.07, 1100.0);
+            for &n in &chords[ci] {
+                choir.voice(
+                    t,
+                    &Voice {
+                        att: 2.5,
+                        rel: 2.5,
+                        uni: &[-7.0, 7.0],
+                        ..tone(Wave::Saw, midi(n + 12), 2.0 * bar, 0.1)
+                    },
+                );
+            }
+        }
+        let f = formant(&choir.data, vowels[s]);
+        mix_into(&mut b.data, &f, 0.6);
+    }
+    // Sparse bells: three per section at seeded positions and pitches.
+    for s in 0..4 {
+        let t0 = s as f32 * sec;
+        for _ in 0..3 {
+            let t = t0 + rng.range(0.0, sec - 4.0);
+            let n = choose(&mut rng, &[84, 86, 89, 91, 93][..]);
+            b.voice(t, &bell(midi(n), 4.0, 0.07));
+        }
+    }
+    let fx = Space {
+        echo_s: beat * 1.5,
+        echo_fb: 0.45,
+        echo_mix: 0.25,
+        rev_mix: 0.7,
+        rev_fb: 0.9,
+        damp: 0.3,
+    };
+    space(&mut b.data, &fx);
+    (b.data, music_master(-20.5))
+}
+
+/// Heartwell: tense C-Locrian drone with a tritone undertone, a lub-dub heartbeat at 72 BPM and
+/// dissonant swells, over four 4-bar sections (53 s). Sections go steady, racing, skipping, then
+/// breathing with rests.
+fn track_heartwell() -> (Vec<f32>, Master) {
+    let beat = 60.0 / 72.0;
+    let bar = beat * 4.0;
+    let sec = bar * 4.0;
+    let len = sec * 4.0;
+    let mut b = Buf::looped(len);
+    let mut rng = Rng::new(505);
+    // C1 drone plus the tritone F#1 as a lowpassed saw.
+    b.voice(0.0, &drone(Wave::Tri, midi(24), len, 0.3));
+    b.voice(
+        0.0,
+        &Voice {
+            cut0: 200.0,
+            lfo_hz: 0.07,
+            lfo_depth: 0.3,
+            uni: &[-6.0, 6.0],
+            ..drone(Wave::Saw, midi(30), len, 0.05)
+        },
+    );
+    b.noise(
+        &mut rng,
+        0.0,
+        &Noise {
+            att: 0.0,
+            rel: 0.0,
+            q: 0.7,
+            ..noise(Mode::Lp, len, 0.03, 350.0)
+        },
+    );
+    // Heartbeat, one lub-dub per beat, 64 beats in four sections.
+    for k in 0..64 {
+        let s = k / 16;
+        let t = k as f32 * beat;
+        let on = match s {
+            2 => rng.uniform() > 0.3,
+            3 => k % 4 == 0 || k % 4 == 2,
+            _ => true,
+        };
+        if !on {
+            continue;
+        }
+        lub(&mut b, t, 0.9);
+        dub(&mut b, t + 0.3, 0.5);
+        if s == 1 {
+            lub(&mut b, t + 0.42, 0.45);
+        }
+    }
+    // Dissonant cluster swells over bars 1 and 3 of the third section.
+    for bi in [1.0, 3.0] {
+        let t = 2.0 * sec + bi * bar;
+        for n in [48, 49, 54] {
+            b.voice(
+                t,
+                &Voice {
+                    att: 1.5,
+                    rel: 1.5,
+                    cut0: 200.0,
+                    cut1: 1800.0,
+                    uni: &[-4.0, 4.0],
+                    ..tone(Wave::Saw, midi(n), 3.5, 0.06)
+                },
+            );
+        }
+    }
+    // Breath: a band-pass swell rising into the fourth section.
+    b.noise(
+        &mut rng,
+        3.0 * sec,
+        &Noise {
+            att: bar,
+            rel: 0.3,
+            c1: 1200.0,
+            q: 1.0,
+            ..noise(Mode::Bp, bar * 2.0, 0.08, 300.0)
+        },
+    );
+    // Dissonant lumen chimes, one or two per section.
+    for s in 0..4 {
+        let t0 = s as f32 * sec;
+        let count = if s == 2 { 2 } else { 1 };
+        for _ in 0..count {
+            let t = t0 + rng.range(0.0, sec - 3.0);
+            let n = choose(&mut rng, &[78, 80, 90, 91][..]);
+            b.voice(t, &bell(midi(n), 2.5, 0.06));
+        }
+    }
+    let fx = Space {
+        echo_s: beat * 0.5,
+        echo_fb: 0.35,
+        echo_mix: 0.2,
+        rev_mix: 0.45,
+        rev_fb: 0.85,
+        damp: 0.5,
+    };
+    space(&mut b.data, &fx);
+    (b.data, music_master(-19.0))
 }

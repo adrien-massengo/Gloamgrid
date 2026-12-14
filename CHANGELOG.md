@@ -21,6 +21,9 @@
   screen-shake and flash toggles, fast combat, separate music/effects volume.
 **Presentation**: redrawn hero silhouettes per archetype, new Sentry Turret and Archivist Automaton, more varied
 contact portraits, status-effect icons, five sector music themes with crossfades, new UI/heal/crit sounds.
+**Balance (provisional, bot-simulated)**: packs and bosses scale to crew size (solo/duo), small crews start sturdier,
+a short breather heals survivors after won fights, starter kits gain a healing item / armour for weaker archetypes.
+Bot results at 300 seeds: 3-crew win rate Rookie 35% / Veteran 31% / Gridbound 19%; solo runs remain very hard.
 **Saves**: format unchanged and 1.0.0 saves load (fixture test); saves keep a `.bak`, unreadable saves are
 preserved, not deleted.
 **Licensing**: source `MIT OR Apache-2.0`, creative content `CC BY 4.0`, name/logo reserved — see docs/LICENSING.md.

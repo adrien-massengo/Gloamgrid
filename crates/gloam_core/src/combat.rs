@@ -208,7 +208,7 @@ impl Game {
         // Bosses are tuned for a crew of three: thin them for smaller crews (v1.1 balance).
         let base = def.hp + self.hp_scaling(true);
         let hp = match self.living_heroes().len() {
-            0 | 1 => (base * 11 + 19) / 20 * 1,
+            0 | 1 => (base * 11 + 19) / 20,
             2 => (base * 3 + 3) / 4,
             _ => base,
         }

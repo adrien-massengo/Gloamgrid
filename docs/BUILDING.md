@@ -14,14 +14,16 @@ powershell -ExecutionPolicy Bypass -File scripts/build-windows.ps1
 ```
 The script (no parameters) builds `--release` (thin LTO, stripped) and writes `dist/windows/Gloamgrid/`
 (exe + README + font licences) and `dist/windows/Gloamgrid-<ver>-windows-x64.zip`.
-Saves/settings: `%APPDATA%\Gloamgrid`. Visual smoke test: set `GLOAMGRID_AUTOPILOT=<dir>`
+Saves/settings: `%APPDATA%\Gloamgrid` (override with `GLOAMGRID_DATA_DIR=<dir>` for tests).
+Responsive-layout screenshots: set `GLOAMGRID_WINDOW=390x844` (logical size; a desktop simulation of a phone,
+**not** an Android runtime test) together with the autopilot below. Visual smoke test: set `GLOAMGRID_AUTOPILOT=<dir>`
 (optionally `GLOAMGRID_AUTOPILOT_STEPS=1500`) before launching; screenshots of each screen kind
-are written to `<dir>`. Note: the autopilot plays real moves and overwrites the current save.
+are written to `<dir>`. Always set `GLOAMGRID_DATA_DIR` to a scratch folder when using the autopilot: it plays real moves and overwrites saves.
 
 ## Android
 
 ARM64 only (`arm64-v8a`), Bevy 0.20.1 + GameActivity, minSdk 26, compile/targetSdk 35,
-landscape (`sensorLandscape`). Package `app.gloamgrid.delver`.
+portrait and landscape (`fullSensor`; adaptive layout). Package `app.gloamgrid.delver`.
 
 ### Toolchain (installed outside the repo)
 | Tool | Version | Location |

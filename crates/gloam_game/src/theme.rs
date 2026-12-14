@@ -16,9 +16,6 @@ pub const ACCENT_HI: Color = Color::srgb(1.0, 0.31, 0.53);
 pub const GLOW: Color = Color::srgb(0.95, 0.84, 0.36);
 pub const CYAN: Color = Color::srgb(0.153, 0.89, 1.0);
 
-/// Design canvas in logical units; `UiScale` maps it to the window.
-pub const CANVAS: Vec2 = Vec2::new(880.0, 495.0);
-
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
 static TEXT_SCALE: AtomicU32 = AtomicU32::new(0x3F80_0000); // 1.0f32
@@ -204,6 +201,3 @@ impl Btn {
         }
     }
 }
-
-/// Muted colours for status tags that are always paired with a text label.
-pub const OK: Color = Color::srgb(0.35, 0.85, 0.55);

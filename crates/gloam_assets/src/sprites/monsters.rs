@@ -663,7 +663,7 @@ fn archivist_automaton() -> Bitmap {
     // Head: a dome with a dark visor and a lit lens.
     cv.ballr(16.0, 6.0, 5.0, 4.4, STEEL_RAMP, N);
     cv.shape(
-        &move |x: f32, y: f32| (x - 16.0).abs() <= 3.6 && y >= 4.5 && y <= 7.5,
+        &move |x: f32, y: f32| (x - 16.0).abs() <= 3.6 && (4.5..=7.5).contains(&y),
         &flat(SHADE),
         N,
     );

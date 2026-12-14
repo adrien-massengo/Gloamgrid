@@ -20,6 +20,7 @@ New-Item -ItemType Directory -Force $pkg | Out-Null
 Copy-Item 'target/x86_64-pc-windows-msvc/release/gloamgrid.exe' (Join-Path $pkg 'Gloamgrid.exe')
 New-Item -ItemType Directory -Force (Join-Path $pkg 'licenses') | Out-Null
 Copy-Item 'assets/fonts/OFL-*.txt' (Join-Path $pkg 'licenses')
+Copy-Item 'LICENSE-*' $pkg
 Copy-Item 'docs/ASSET_PROVENANCE.md' (Join-Path $pkg 'licenses') -ErrorAction SilentlyContinue
 python scripts/gen-third-party-notices.py (Join-Path $pkg 'THIRD_PARTY_NOTICES.txt')
 if ($LASTEXITCODE -ne 0) { throw 'third-party notice generation failed' }
@@ -30,10 +31,11 @@ Run Gloamgrid.exe. No installation needed (requires a GPU with Vulkan or DirectX
 Saves and settings live in %APPDATA%\Gloamgrid.
 
 Controls: mouse, or keyboard - arrows/WASD move, E interact, F search, I bag, L log,
-Esc pause. In combat: 1/2 attack with weapon, Tab next target, M mighty blow, K arm luck,
+Esc pause / back. In combat: 1/2 attack with weapon, Tab next target, M mighty blow, K arm luck,
 X escape, Enter continue. In scenes: number keys pick a choice, 0 leaves.
 
-Gloamgrid is an original game. Fonts and software dependencies carry their own licences;
+Gloamgrid is an original game: code MIT OR Apache-2.0, creative content CC BY 4.0
+(see the LICENSE-* files). Name and logo reserved. Fonts and software dependencies carry their own licences;
 see THIRD_PARTY_NOTICES.txt and the licenses folder.
 "@ | Set-Content -Encoding UTF8 (Join-Path $pkg 'README.txt')
 

@@ -26,8 +26,27 @@ and decide how the story ends: cut the Tap, or claim it.
 |---|---|---|
 | ![Exploring](docs/screenshots/explore.png) | ![Combat](docs/screenshots/combat.png) | ![Site](docs/screenshots/site.png) |
 
+**Phone layouts** (screenshots of the desktop build in a phone-sized window — a layout simulation, *not* captures
+from an Android device):
+
+| Portrait explore | Portrait combat | Landscape |
+|---|---|---|
+| ![Portrait explore](docs/screenshots/phone-explore-desktop-sim.png) | ![Portrait combat](docs/screenshots/phone-combat-desktop-sim.png) | ![Landscape](docs/screenshots/phone-landscape-desktop-sim.png) |
+
+## Download
+Releases: <https://github.com/adrien-massengo/Gloamgrid/releases>. Windows x64 ZIP (unzip and run `Gloamgrid.exe`) and an
+Android ARM64 APK (sideload; debug-signed, not on any store). Verify with `SHA256SUMS.txt`.
+
+## Status and limitations (v1.1.0)
+- The Android build has been **built and packaged**; see CHANGELOG/release notes for what was and was not run on an
+  emulator or device. Touch, gesture, safe-area and on-screen-keyboard behaviour were developed against desktop
+  simulation of phone-sized windows; real-device behaviour may differ.
+- Balance was tuned with an automated bot simulation (`gloam_core/examples/balance.rs`) — **provisional**, no human
+  playtesting yet. Audio was verified by automated loudness/seam tests, not by listening.
+- Windows: needs a GPU with Vulkan or DirectX 12. Android: ARM64, Android 8.0+ (API 26).
+
 ## Controls
-Mouse or touch everywhere. Keyboard: arrows/WASD move, `E` interact, `F` search, `I` bag, `L` log, `Esc` pause.
+Touch: tap, drag the map to pan, pinch to zoom, tap a reachable tile to walk there; Back closes the topmost panel. Mouse everywhere. Keyboard: arrows/WASD move, `E` interact, `F` search, `I` bag, `L` log, `Esc` pause.
 In combat: `1`/`2` attack with a weapon, `Tab` next target, `M` mighty blow, `K` arm luck, `X` escape, `Enter` continue.
 In scenes: number keys pick a choice, `0` leaves.
 
@@ -50,6 +69,11 @@ powershell -ExecutionPolicy Bypass -File scripts/build-android.ps1
 Seeded daily runs, more sector variants, controller polish, localisation, Android store packaging.
 
 ## Credits, licensing and provenance
-Created with AI assistance (Claude Code). Fonts: VT323 and Silkscreen (SIL OFL 1.1). Dependencies: see
+Created with AI assistance (Claude Code). Fonts: VT323, Silkscreen and Atkinson Hyperlegible (SIL OFL 1.1). Dependencies: see
 `THIRD_PARTY_NOTICES.txt` in release packages. Asset provenance: [docs/ASSET_PROVENANCE.md](docs/ASSET_PROVENANCE.md).
-Licensing status (no licence applied yet; public release is the owner's decision): [docs/LICENSING.md](docs/LICENSING.md).
+
+**Licences:** source code `MIT OR Apache-2.0` ([LICENSE-MIT](LICENSE-MIT), [LICENSE-APACHE](LICENSE-APACHE)); original
+creative content (art, audio, text, level data) `CC BY 4.0` ([LICENSE-CC-BY-4.0](LICENSE-CC-BY-4.0)). The name
+"Gloamgrid", its logo and icon-as-branding are reserved (no trademark is claimed or registered). Details:
+[docs/LICENSING.md](docs/LICENSING.md). Contributing: [CONTRIBUTING.md](CONTRIBUTING.md); security: [SECURITY.md](SECURITY.md).
+Pre-publication checks and model usage: [docs/PUBLICATION_CHECKS.md](docs/PUBLICATION_CHECKS.md), [docs/MODEL_USAGE.md](docs/MODEL_USAGE.md).

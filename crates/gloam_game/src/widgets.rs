@@ -55,30 +55,6 @@ pub fn segmented(p: &mut ChildSpawnerCommands, f: &Fonts, items: Vec<(String, Ui
     });
 }
 
-/// A bordered card container node.
-pub fn card(highlight: bool) -> (Node, BackgroundColor, BorderColor) {
-    (
-        Node {
-            flex_direction: FlexDirection::Column,
-            padding: UiRect::all(px(8)),
-            row_gap: px(4),
-            border: UiRect::all(px(1)),
-            ..default()
-        },
-        BackgroundColor(PANEL),
-        BorderColor::all(if highlight { GLOW } else { DIM }),
-    )
-}
-
-/// A thin spacer.
-pub fn gap(h: f32) -> Node {
-    Node {
-        height: px(h),
-        flex_shrink: 0.0,
-        ..default()
-    }
-}
-
 /// Small coloured text tag (always has a text label: colour is never the only cue).
 pub fn tag(p: &mut ChildSpawnerCommands, f: &Fonts, label: &str, color: Color) {
     p.spawn((

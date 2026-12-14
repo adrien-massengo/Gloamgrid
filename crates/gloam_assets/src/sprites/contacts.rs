@@ -308,7 +308,7 @@ fn jaw(cv: &mut Cv, j: Jaw, sk: [u8; 3]) {
         Jaw::Square => cv.shape(
             &move |x: f32, y: f32| {
                 ((x - 16.0) / 5.8).powi(2) + ((y - 11.5) / 6.4).powi(2) <= 1.0
-                    || (x >= 10.2 && x <= 21.8 && y >= 11.5 && y <= 16.5)
+                    || ((10.2..=21.8).contains(&x) && (11.5..=16.5).contains(&y))
             },
             &lit(13.0, 8.0, 14.0, sk),
             N,

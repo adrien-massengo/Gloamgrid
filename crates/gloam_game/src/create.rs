@@ -228,13 +228,6 @@ impl Creation {
                 }
                 self.reset_shift(i);
             }
-            CreateAct::Archetype(i) => {
-                if let Some(r) = self.archetypes.get_mut(i) {
-                    let idx = Archetype::ALL.iter().position(|x| x == r).unwrap_or(0);
-                    *r = Archetype::ALL[(idx + 1) % 6];
-                }
-                self.roll(i);
-            }
             CreateAct::SetArchetype(i, a) => {
                 if self.archetypes.get(i).is_some_and(|r| *r != a) {
                     let look = self.heroes.get(i).map(|h| h.appearance.seed);
