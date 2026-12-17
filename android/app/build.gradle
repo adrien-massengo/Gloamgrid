@@ -11,8 +11,8 @@ android {
         applicationId "app.gloamgrid.delver"
         minSdk 26
         targetSdk 35
-        versionCode = (project.findProperty("gloamVersionCode") ?: "10100").toInteger()
-        versionName = (project.findProperty("gloamVersionName") ?: "1.1.0")
+        versionCode = (project.findProperty("gloamVersionCode") ?: "10101").toInteger()
+        versionName = (project.findProperty("gloamVersionName") ?: "1.1.1")
         ndk {
             abiFilters (project.findProperty("gloamAbi") ?: 'arm64-v8a')
         }

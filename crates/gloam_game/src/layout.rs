@@ -72,8 +72,11 @@ impl Layout {
             let s = (w / 360.0).clamp(0.7, 1.5) * user;
             (Class::Phone, false, s)
         } else if h < 480.0 {
-            // Landscape phone: height-driven so text stays legible.
-            let s = (h / 400.0).max(0.6).min(w / 720.0) * user;
+            // Landscape phone. Height is the scarce axis, so the canvas is ~360 units tall and
+            // the scale never drops below 1.0: a 48-unit control is then a true >=48dp target
+            // (the v1.1.0 scale of h/400 gave 43dp controls *and* a 400-unit canvas that the
+            // 48-unit touch sizing overflowed).
+            let s = (h / 360.0).clamp(0.85, 1.4).min(w / 640.0) * user;
             (Class::Wide, true, s)
         } else {
             let s = (w / 880.0).min(h / 495.0).max(0.3) * user;
@@ -127,6 +130,34 @@ fn conservative_android_insets() -> Insets {
     }
 }
 
+/// Desktop simulation of system bars / cutouts: `GLOAMGRID_INSETS=left,top,right,bottom` (canvas units).
+#[cfg(not(target_os = "android"))]
+fn sim_insets() -> Insets {
+    static I: std::sync::OnceLock<Insets> = std::sync::OnceLock::new();
+    *I.get_or_init(|| {
+        let v: Vec<f32> = std::env::var("GLOAMGRID_INSETS")
+            .ok()
+            .map(|s| s.split(',').filter_map(|p| p.trim().parse().ok()).collect())
+            .unwrap_or_default();
+        match v[..] {
+            [left, top, right, bottom] => Insets {
+                top,
+                bottom,
+                left,
+                right,
+            },
+            _ => Insets::default(),
+        }
+    })
+}
+
+/// Touch-first presentation: always on Android; `GLOAMGRID_TOUCH=1` simulates it on desktop
+/// (landscape phones use 48-unit controls, which desktop-sized windows never exercise).
+fn force_touch() -> bool {
+    static T: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *T.get_or_init(|| cfg!(target_os = "android") || std::env::var_os("GLOAMGRID_TOUCH").is_some())
+}
+
 pub fn update_layout(
     windows: Query<&Window, With<PrimaryWindow>>,
     settings: Res<Settings>,
@@ -143,11 +174,11 @@ pub fn update_layout(
     if (scale.0 - s).abs() > 0.001 {
         scale.0 = s;
     }
-    let touch = cfg!(target_os = "android") || class == Class::Phone;
+    let touch = force_touch() || class == Class::Phone;
     #[cfg(target_os = "android")]
     let insets = android_insets(win.scale_factor(), s);
     #[cfg(not(target_os = "android"))]
-    let insets = Insets::default();
+    let insets = sim_insets();
     let new = Layout {
         class,
         w: w / s,
@@ -203,6 +234,19 @@ mod tests {
         let (c, compact, s) = Layout::classify(800.0, 360.0, 1.0);
         assert_eq!(c, Class::Wide);
         assert!(compact);
-        assert!(s >= 0.85, "scale {s}");
+        assert!(s >= 0.99, "scale {s}");
+        // Short landscape windows get a ~360-unit-tall canvas, never less than 48dp per 48 units.
+        for (w, h) in [
+            (640.0, 360.0),
+            (844.0, 390.0),
+            (915.0, 412.0),
+            (800.0, 360.0),
+        ] {
+            let (_, compact, s) = Layout::classify(w, h, 1.0);
+            assert!(compact);
+            assert!(s >= 1.0, "{w}x{h}: scale {s}");
+            assert!(h / s <= 361.0, "{w}x{h}: canvas height {}", h / s);
+            assert!(w / s >= 639.0, "{w}x{h}: canvas width {}", w / s);
+        }
     }
 }

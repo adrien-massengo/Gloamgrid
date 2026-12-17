@@ -36,6 +36,8 @@ pub fn rebuild_menu(
         root.spawn(Node {
             width: percent(100),
             height: percent(100),
+            min_width: px(0),
+            min_height: px(0),
             flex_direction: FlexDirection::Column,
             align_items: AlignItems::Center,
             padding: UiRect {
@@ -150,13 +152,20 @@ fn main_page(
                 SHADE,
             ));
         });
-        h.spawn(Node {
-            flex_direction: FlexDirection::Column,
-            row_gap: px(if l.phone() { 8 } else { 6 }),
-            width: if side { percent(46) } else { percent(100) },
-            max_width: px(if l.phone() { 480 } else { 340 }),
-            ..default()
-        })
+        h.spawn((
+            Node {
+                flex_direction: FlexDirection::Column,
+                row_gap: px(if l.phone() { 8 } else { 6 }),
+                width: if side { percent(46) } else { percent(100) },
+                max_width: px(if l.phone() { 480 } else { 340 }),
+                // With a saved game the list is taller than a landscape phone: let it scroll.
+                max_height: percent(100),
+                min_height: px(0),
+                overflow: Overflow::scroll_y(),
+                ..default()
+            },
+            bevy::ui_widgets::ScrollArea,
+        ))
         .with_children(|m| {
             let summary = persist::save_summary();
             let has = summary.is_some() || persist::has_save();

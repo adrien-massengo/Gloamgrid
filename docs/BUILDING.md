@@ -26,35 +26,52 @@ ARM64 only (`arm64-v8a`), Bevy 0.20.1 + GameActivity, minSdk 26, compile/targetS
 portrait and landscape (`fullSensor`; adaptive layout). Package `app.gloamgrid.delver`.
 
 ### Toolchain (installed outside the repo)
-| Tool | Version | Location |
+| Tool | Version | Found via |
 |---|---|---|
-| JDK | Temurin 21.0.13 | `C:\Program Files\Eclipse Adoptium\jdk-21.0.13.10002-hotspot` |
-| Android cmdline-tools | 11076708 (latest) | `%LOCALAPPDATA%\Android\Sdk\cmdline-tools\latest` |
-| NDK | 27.2.12479018 (r27c) | `%LOCALAPPDATA%\Android\Sdk\ndk\27.2.12479018` |
-| Platform / build-tools | android-35 / 35.0.0 (also 33 / 33.0.0) | `%LOCALAPPDATA%\Android\Sdk` |
-| cargo-ndk | 4.1.2 | `%USERPROFILE%\.cargo\bin` |
-| Gradle / AGP | 8.11.1 (wrapper) / 8.9.1 | `android/gradle/` |
-| Emulator image | android-34 default x86_64 | `Sdk\system-images` |
+| JDK | Temurin 21 | `JAVA_HOME` (else `Program Files\Eclipse Adoptium\jdk-21*`) |
+| Android SDK (cmdline-tools, platform/build-tools 35, platform-tools) | latest | `ANDROID_HOME` (else `%LOCALAPPDATA%\Android\Sdk`) |
+| NDK | 27.2.12479018 (r27c) | `ANDROID_NDK_HOME` (else newest under `$ANDROID_HOME\ndk`) |
+| cargo-ndk | 4.1.2 | `cargo install cargo-ndk --locked` |
+| Gradle / AGP | 8.11.1 (wrapper) / 8.9.1 | `android/gradle/`; caches in `GRADLE_USER_HOME` |
+| Emulator | 37.x + `android-34 default x86_64` image | `ANDROID_HOME`; AVDs in `ANDROID_AVD_HOME` |
 
-The Rust target `aarch64-linux-android` must be installed (`rustup target add aarch64-linux-android`).
+Rust targets: `aarch64-linux-android` (release) and `x86_64-linux-android` (emulator dev builds).
+**Where things live is a per-machine choice**: keep large tools and caches (SDK, NDK, emulator images, AVDs, Gradle
+home, Cargo target dir, `TEMP`) on a roomy drive by exporting `ANDROID_HOME`, `ANDROID_AVD_HOME`, `GRADLE_USER_HOME`,
+`CARGO_HOME`, `CARGO_TARGET_DIR`, `TEMP`/`TMP`. A local, untracked `.local/env.ps1` (gitignored) is the convenient place
+for those exports; the build script only reads the environment and never hard-codes machine paths.
+Small per-user files stay in `~/.android` (adb key, **the debug keystore — do not move or regenerate it**, it is the
+signing identity existing installs update against).
 
 ### One-command build
 ```powershell
-scripts\build-android.ps1          # release-profile Rust -> dist\android\Gloamgrid-<version>.apk
-scripts\build-android.ps1 -Debug   # debug-profile Rust
+scripts\build-android.ps1                 # release-profile Rust, ARM64 -> dist\android\Gloamgrid-<version>.apk
+scripts\build-android.ps1 -Debug          # debug-profile Rust
+scripts\build-android.ps1 -Abi x86_64     # emulator-only dev APK -> dist-dev\ (NOT a release artifact)
 ```
-The script sets `JAVA_HOME`, `ANDROID_HOME`, `ANDROID_NDK_HOME` for its own process only, honours an
-existing `CARGO_TARGET_DIR` (e.g. `$env:CARGO_TARGET_DIR="target-android"` to avoid lock contention
-with desktop builds), runs `cargo ndk` (output into `android/app/src/main/jniLibs/`), then
-`gradlew assembleDebug`. The APK is signed with the auto-generated debug keystore
-(`~/.android/debug.keystore`): fine for private sideloading only. The Gradle `release` variant reuses
-that key as well. Version comes from the workspace `Cargo.toml`; keep `versionName` in
-`android/app/build.gradle` in sync.
+The script sets tool locations for its own process only (honouring the variables above), honours an existing
+`CARGO_TARGET_DIR`, runs `cargo ndk` (output into `android/app/src/main/jniLibs/`), then `gradlew assembleDebug`.
+The APK is signed with the auto-generated debug keystore (`~/.android/debug.keystore`): fine for private
+sideloading only. Version comes from the workspace `Cargo.toml` (versionCode = major*10000 + minor*100 + patch);
+keep the defaults in `android/app/build.gradle` in sync.
+
+### Emulator testing
+The release APK is ARM64-only, so a normal x86_64 emulator image runs the `-Abi x86_64` dev build instead
+(same source, different CPU architecture: it exercises layout, input and lifecycle, **not** ARM64 compatibility).
+```powershell
+emulator -avd <name> -no-snapshot -no-audio -gpu swiftshader_indirect   # needs emulator >= 3x for API 34 images
+adb install -r dist-dev\Gloamgrid-<version>-x86_64-dev.apk
+adb shell am start -n app.gloamgrid.delver/.MainActivity
+adb emu rotate                                                           # rotate the virtual device
+adb shell screencap -p /sdcard/s.png; adb pull /sdcard/s.png
+adb shell input swipe X Y X Y 150                                        # a tap that the UI registers (hold ~150 ms)
+```
+Software rendering is slow (a few frames per second at 1080p): wait a few seconds after each input.
 
 ### Install on a device
 Enable USB debugging, then:
 ```powershell
-& "$env:LOCALAPPDATA\Android\Sdk\platform-tools\adb.exe" install -r dist\android\Gloamgrid-1.0.0.apk
+& "$env:ANDROID_HOME\platform-tools\adb.exe" install -r dist\android\Gloamgrid-1.0.0.apk
 adb shell am start -n app.gloamgrid.delver/.MainActivity
 adb logcat -s RustStdoutStderr
 ```
@@ -66,7 +83,8 @@ adb logcat -s RustStdoutStderr
 - `UnsatisfiedLinkError`/crash at launch: `android.app.lib_name` (manifest) and `System.loadLibrary` in
   `MainActivity.java` must equal the crate lib name `gloam_game`.
 - GameActivity version (`gamesActivity` in `libs.versions.toml`) must match Bevy's `android-activity` crate.
-- Emulators: the APK is arm64-only; use an arm64 device or an image that translates ARM.
+- Emulators: the release APK is arm64-only; for an x86_64 emulator build the dev APK (`-Abi x86_64`).
+- Emulator boots to a blank screen / `SurfaceFlinger` never starts: the emulator binary is too old for the system image — update the `emulator` package with `sdkmanager`.
 
 ## Release checklist
 
@@ -76,3 +94,23 @@ python scripts/gen-third-party-notices.py    # regenerates THIRD_PARTY_NOTICES.t
 Run it after dependency changes, then rebuild the Windows and Android packages. Keep `version` in the
 workspace `Cargo.toml` and `versionName` in `android/app/build.gradle` in sync. Publish SHA-256
 checksums of every released file (`Get-FileHash -Algorithm SHA256 <file>`) in `SHA256SUMS.txt`.
+
+## Responsive layout and the landscape audit
+Layout class (`gloam_game/src/layout.rs`): `Phone` (portrait/narrow; width-driven 360-unit canvas), `Wide` (landscape and
+desktop; 880x495 base) and `Wide + compact` (landscape phones, height < 480 dp: ~360-unit-tall canvas, scale >= 1.0 so
+48 units is >= 48 dp). Screens branch on `Layout`, never on platform. Rules that keep controls reachable:
+every full-screen container sets `min_height: 0` (flex `min-height: auto` otherwise grows it past the window);
+secondary regions use `scroll_col()` / `ScrollArea`; fixed-height chrome has `flex_shrink: 0`.
+
+Landscape/phone regression check (desktop simulation; **not** an Android runtime test):
+```powershell
+. .\.local\env.ps1                                   # optional machine-local env
+$env:GLOAMGRID_DATA_DIR="$PWD\target\ui-audit-data"   # scratch saves: the autopilot plays real moves
+$env:GLOAMGRID_WINDOW="640x360"; $env:GLOAMGRID_TOUCH="1"; $env:GLOAMGRID_INSETS="0,10,0,16"
+$env:GLOAMGRID_AUTOPILOT="$PWD\target\ui-audit"; $env:GLOAMGRID_AUTOPILOT_STEPS="140"; $env:GLOAMGRID_AUDIT_STRICT="1"
+cargo run -p gloam_game                               # exit code 1 if any control is off-screen / clipped
+```
+`<dir>/layout-report.txt` lists `OFFSCREEN <screen>: <action> at x.. y..` for every button that lies outside the window or is
+clipped by a non-scrolling ancestor (controls inside scroll areas are judged by the part the area shows; map tiles are exempt).
+Run it for 640x360, 800x360, 844x390, 915x412 (landscape, insets `0,10,0,16`), 360x640, 360x800, 390x844 (portrait, `0,24,0,16`) and
+1024x768 / 1280x720. `GLOAMGRID_AUDIT_TRACE=1` prints each offender's ancestor chain (size, flex, overflow) for diagnosis.

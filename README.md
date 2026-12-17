@@ -26,20 +26,29 @@ and decide how the story ends: cut the Tap, or claim it.
 |---|---|---|
 | ![Exploring](docs/screenshots/explore.png) | ![Combat](docs/screenshots/combat.png) | ![Site](docs/screenshots/site.png) |
 
-**Phone layouts** (screenshots of the desktop build in a phone-sized window — a layout simulation, *not* captures
-from an Android device):
+**Android emulator captures** (v1.1.1, x86_64 Android 14 emulator, software rendering; the same code as the ARM64 APK,
+but *not* a physical device). Landscape now fits the screen: the side panel scrolls instead of running off it.
 
-| Portrait explore | Portrait combat | Landscape |
+| Landscape explore | Landscape contact | Portrait (after rotating) |
 |---|---|---|
-| ![Portrait explore](docs/screenshots/phone-explore-desktop-sim.png) | ![Portrait combat](docs/screenshots/phone-combat-desktop-sim.png) | ![Landscape](docs/screenshots/phone-landscape-desktop-sim.png) |
+| ![Landscape explore](docs/screenshots/android-emu-landscape-explore.png) | ![Landscape contact](docs/screenshots/android-emu-landscape-contact.png) | ![Portrait](docs/screenshots/android-emu-portrait-contact.png) |
+
+Earlier phone-layout simulations (desktop build in a phone-sized window): `docs/screenshots/phone-*-desktop-sim.png`.
 
 ## Download
 Releases: <https://github.com/adrien-massengo/Gloamgrid/releases>. Windows x64 ZIP (unzip and run `Gloamgrid.exe`) and an
 Android ARM64 APK (sideload; debug-signed, not on any store). Verify with `SHA256SUMS.txt`.
+**v1.1.1 is the current release** (it fixes Android landscape; v1.1.0 is superseded for phones).
 
-## Status and limitations (v1.1.0)
-- The Android APK has been **built and packaged but not run on any device or emulator** (runtime-untested). Touch, gesture, safe-area and on-screen-keyboard behaviour were developed against desktop
-  simulation of phone-sized windows; real-device behaviour may differ.
+## Status and limitations (v1.1.1)
+- Android landscape was fixed in v1.1.1 (root cause: UI containers could grow taller than the window, pushing controls off screen).
+  It was verified by (1) an automated layout audit on the desktop build at phone sizes, with simulated touch and insets, and
+  (2) manual runs of the **x86_64 dev build in an Android 14 emulator** (startup, landscape and portrait, rotation without
+  losing state, touches, Back, background/resume, save persistence). The release APK is **ARM64** and was only inspected
+  (manifest, ABI, signature); it could not run on the x86_64 emulator, and **no physical device or ARM64 emulator was used**.
+  See `docs/PUBLICATION_CHECKS.md`.
+- Emulator taps were unreliable under software rendering (very low frame rate); this is believed to be emulator timing, not a
+  game defect, but it was not proven on hardware. Compact landscape combat shows about one attack button before scrolling.
 - Balance was tuned with an automated bot simulation (`gloam_core/examples/balance.rs`) — **provisional**, no human
   playtesting yet. Audio was verified by automated loudness/seam tests, not by listening.
 - Windows: needs a GPU with Vulkan or DirectX 12. Android: ARM64, Android 8.0+ (API 26).

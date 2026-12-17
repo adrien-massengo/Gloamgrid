@@ -13,7 +13,7 @@ World, terms and art direction: `docs/DESIGN.md`.
 
 ## Stack
 Rust 1.100.1 (`rust-toolchain.toml`), Bevy `=0.20.1` (`2d`,`ui`,`bevy_audio`,`wav`), `rust-lld` on Windows,
-`cargo-ndk` + Gradle GameActivity project in `android/`. cargo lives in `%USERPROFILE%\.cargo\bin`.
+`cargo-ndk` + Gradle GameActivity project in `android/`. Local tool paths: see **Storage** below (`.local/env.ps1`).
 
 ## Architecture boundaries
 - `crates/gloam_core` — ALL rules, content, state, RNG, saves. **No Bevy.** The UI reads `Game` and submits `Action`s.
@@ -66,8 +66,29 @@ service or production signing key without separate authorisation. v1.0.0 was unl
 never on platform. `gesture.rs` = tap-vs-drag guard, map pan/zoom, tap-to-move routes. `widgets.rs` = shared
 components. Android back = `UiAct::Back`. Text size/font via `theme` statics driven by `Settings`.
 Both orientations supported on Android (`fullSensor`). Safe-area insets come from `content_rect()` plus conservative
-constants. Test layouts with `GLOAMGRID_WINDOW=WxH` + `GLOAMGRID_AUTOPILOT` + `GLOAMGRID_DATA_DIR` (desktop
-simulation only, not Android evidence).
+constants. Test layouts with `GLOAMGRID_WINDOW=WxH` + `GLOAMGRID_AUTOPILOT` + `GLOAMGRID_DATA_DIR` (+ `GLOAMGRID_TOUCH=1`, `GLOAMGRID_INSETS=l,t,r,b`;
+desktop simulation only, not Android evidence).
+
+## Storage and local environment (permanent preference)
+- Development tools and substantial development files live on **D:**; C: is small (it has run critically low). Do not put
+  substantial downloads, SDK/NDK/emulator images, AVDs, Gradle/Cargo caches, build output, screenshots or release packages on C:.
+- Before downloading anything: check free space on C: and D:, **inspect the existing D: installs first** (SDK, NDK, emulator,
+  AVDs, JDK, Gradle, Cargo) and reuse them; install new components only where missing, into the D: SDK.
+  Never wipe/recreate existing AVDs; the old `avd_tmp` scratch folder is not disposable without asking.
+- Machine-specific paths belong in the untracked `.local/env.ps1` (dot-source it; it sets `ANDROID_HOME`, `ANDROID_AVD_HOME`,
+  `ANDROID_NDK_HOME`, `GRADLE_USER_HOME`, `CARGO_HOME`, `RUSTUP_HOME`, `CARGO_TARGET_DIR`, `TEMP`/`TMP`), not in tracked files,
+  public docs or binaries. The debug keystore (`~/.android/debug.keystore`) stays where it is: it is the APK signing identity.
+- Emulator: x86_64 `gloam_x86` AVD. Use `build-android.ps1 -Abi x86_64` (dev APK in `dist-dev/`); the release APK is ARM64.
+  Stop only emulator processes you started (by PID).
+
+## Responsive layout architecture (v1.1.1)
+- `layout.rs` classes: `Phone` (portrait), `Wide`, and `Wide + compact` (landscape phone, h < 480 dp: ~360-unit canvas, scale >= 1).
+- **Every full-screen/panel container needs `min_height: 0` (and `min_width: 0`)**: flex `min-height: auto` lets content grow the
+  UI past the window (the v1.1.0 Android landscape defect). Secondary regions scroll (`scroll_col()`, `ScrollArea`); chrome is `flex_shrink: 0`.
+- Landscape phones: `play.rs::compact_side` (party chips + scrolling actions), scene choices/combat tabs in the side panel,
+  full-screen modals. Add new screens with the compact class in mind (<= ~334 usable units tall after insets).
+- Regression procedure: the autopilot layout audit in `docs/BUILDING.md` (640x360 + insets is the strictest size); must report
+  0 violations for landscape, portrait and 1024x768/1280x720 before a UI release. Check screenshots visually too.
 
 ## Saves
 `Game::to_save/from_save` are versioned (`SAVE_VERSION`); persisted structs only gain `#[serde(default)]` fields.

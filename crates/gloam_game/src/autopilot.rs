@@ -18,6 +18,9 @@ pub struct Autopilot {
     max: u32,
     seen: std::collections::HashSet<String>,
     shoot_at: Option<(u32, String)>,
+    /// Screen name to audit on the next `audit` run (set at the moment a screenshot is taken).
+    audit_name: Option<String>,
+    violations: u32,
 }
 
 pub struct AutopilotPlugin;
@@ -40,8 +43,10 @@ impl Plugin for AutopilotPlugin {
             max,
             seen: Default::default(),
             shoot_at: None,
+            audit_name: None,
+            violations: 0,
         })
-        .add_systems(Update, drive);
+        .add_systems(Update, (drive, audit.after(drive)));
     }
 }
 
@@ -116,6 +121,7 @@ fn drive(
             commands
                 .spawn(Screenshot::primary_window())
                 .observe(save_to_disk(path));
+            ap.audit_name = Some(name.clone());
             ap.shoot_at = None;
         }
         return;
@@ -133,7 +139,17 @@ fn drive(
     }
     ap.step += 1;
     if ap.step > ap.max {
-        exit.write(AppExit::Success);
+        let report = ap.dir.join("layout-report.txt");
+        let line = format!("TOTAL violations: {}\n", ap.violations);
+        let old = std::fs::read_to_string(&report).unwrap_or_default();
+        let _ = std::fs::write(&report, old + &line);
+        exit.write(
+            if ap.violations > 0 && std::env::var_os("GLOAMGRID_AUDIT_STRICT").is_some() {
+                AppExit::error()
+            } else {
+                AppExit::Success
+            },
+        );
         return;
     }
     let act = if (ap.step as usize) <= PRELUDE {
@@ -213,5 +229,148 @@ fn choose(g: &Game, step: u32) -> UiAct {
         Phase::GameOver => UiAct::Recruit,
         Phase::Ended(_) => UiAct::Abandon,
         _ => UiAct::Game(Action::Continue),
+    }
+}
+
+/// Layout audit (regression check for the Android landscape defect): every interactive control
+/// must lie inside the window, or be reachable by scrolling an ancestor. A control that is clipped
+/// by a non-scrolling ancestor, or that extends past the screen edge, is reported to
+/// `<dir>/layout-report.txt`. Touch targets below ~44dp are reported as `SMALL`.
+#[allow(clippy::type_complexity)]
+fn audit(
+    mut ap: ResMut<Autopilot>,
+    windows: Query<&Window, With<bevy::window::PrimaryWindow>>,
+    buttons: Query<(Entity, &bevy::ui_widgets::Button, &UiAct)>,
+    map_layers: Query<(), With<crate::gesture::MapLayer>>,
+    nodes: Query<(
+        &Node,
+        &bevy::ui::ComputedNode,
+        &bevy::ui::UiGlobalTransform,
+        Option<&ChildOf>,
+    )>,
+) {
+    let Some(name) = ap.audit_name.take() else {
+        return;
+    };
+    let Ok(win) = windows.single() else { return };
+    let (sw, sh) = (win.physical_width() as f32, win.physical_height() as f32);
+    let rect = |e: Entity| -> Option<Rect> {
+        let (_, cn, gt, _) = nodes.get(e).ok()?;
+        Some(Rect::from_center_size(gt.affine().translation, cn.size()))
+    };
+    let mut lines = Vec::new();
+    for (e, _, act) in &buttons {
+        let Some(mut r) = rect(e) else { continue };
+        let Ok((_, cn, _, parent)) = nodes.get(e) else {
+            continue;
+        };
+        let inv = cn.inverse_scale_factor;
+        let (mut bad_x, mut bad_y) = (false, false);
+        // Map tiles are panned/zoomed on purpose and may lie outside the map viewport.
+        let mut up_chain = parent.map(|p| p.parent());
+        let mut in_map = false;
+        while let Some(a) = up_chain {
+            if map_layers.contains(a) {
+                in_map = true;
+                break;
+            }
+            up_chain = nodes
+                .get(a)
+                .ok()
+                .and_then(|(_, _, _, p)| p.map(|p| p.parent()));
+        }
+        if in_map {
+            continue;
+        }
+        // Walk up: clip ancestors that do not scroll hide what lies outside them.
+        let mut cur = parent.map(|p| p.parent());
+        while let Some(a) = cur {
+            let Ok((n, _, _, up)) = nodes.get(a) else {
+                break;
+            };
+            if let Some(ar) = rect(a) {
+                for (axis, ov) in [(0, n.overflow.x), (1, n.overflow.y)] {
+                    if ov == OverflowAxis::Visible {
+                        continue;
+                    }
+                    let (lo, hi, alo, ahi) = if axis == 0 {
+                        (r.min.x, r.max.x, ar.min.x, ar.max.x)
+                    } else {
+                        (r.min.y, r.max.y, ar.min.y, ar.max.y)
+                    };
+                    let outside = lo < alo - 1.5 || hi > ahi + 1.5;
+                    if outside && ov != OverflowAxis::Scroll {
+                        if axis == 0 {
+                            bad_x = true
+                        } else {
+                            bad_y = true
+                        }
+                    }
+                    if outside && ov == OverflowAxis::Scroll {
+                        // Reachable by scrolling: judge only the part the container shows.
+                        if axis == 0 {
+                            r.min.x = r.min.x.clamp(ar.min.x, ar.max.x);
+                            r.max.x = r.max.x.clamp(ar.min.x, ar.max.x);
+                        } else {
+                            r.min.y = r.min.y.clamp(ar.min.y, ar.max.y);
+                            r.max.y = r.max.y.clamp(ar.min.y, ar.max.y);
+                        }
+                    }
+                }
+            }
+            cur = up.map(|p| p.parent());
+        }
+        if r.min.x < -1.5 || r.max.x > sw + 1.5 {
+            bad_x = true;
+        }
+        if r.min.y < -1.5 || r.max.y > sh + 1.5 {
+            bad_y = true;
+        }
+        if (bad_x || bad_y) && std::env::var_os("GLOAMGRID_AUDIT_TRACE").is_some() {
+            let mut cur = Some(e);
+            while let Some(a) = cur {
+                if let (Some(rr), Ok((n, _, _, up))) = (rect(a), nodes.get(a)) {
+                    lines.push(format!(
+                        "    trace y{:.0}-{:.0} h{:.0} grow{} shrink{} basis{:?} minh{:?} oy{:?}",
+                        rr.min.y * inv,
+                        rr.max.y * inv,
+                        rr.height() * inv,
+                        n.flex_grow,
+                        n.flex_shrink,
+                        n.flex_basis,
+                        n.min_height,
+                        n.overflow.y
+                    ));
+                    cur = up.map(|p| p.parent());
+                } else {
+                    break;
+                }
+            }
+        }
+        if bad_x || bad_y {
+            lines.push(format!(
+                "OFFSCREEN {name}: {:?} at x{:.0}-{:.0} y{:.0}-{:.0} (window {:.0}x{:.0})",
+                act,
+                r.min.x * inv,
+                r.max.x * inv,
+                r.min.y * inv,
+                r.max.y * inv,
+                sw * inv,
+                sh * inv
+            ));
+        }
+    }
+    if !lines.is_empty() {
+        ap.violations += lines.len() as u32;
+        use std::io::Write;
+        if let Ok(mut f) = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(ap.dir.join("layout-report.txt"))
+        {
+            for l in lines {
+                let _ = writeln!(f, "{l}");
+            }
+        }
     }
 }

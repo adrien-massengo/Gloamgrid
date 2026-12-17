@@ -632,6 +632,8 @@ fn stepped_ui(
     root.spawn(Node {
         width: percent(100),
         height: percent(100),
+        min_width: px(0),
+        min_height: px(0),
         flex_direction: FlexDirection::Column,
         padding: UiRect {
             left: px(ins.left),
@@ -1283,6 +1285,8 @@ fn wide_ui(
     root.spawn(Node {
         width: percent(100),
         height: percent(100),
+        min_width: px(0),
+        min_height: px(0),
         flex_direction: FlexDirection::Column,
         padding: UiRect {
             left: px(ins.left),
@@ -1338,21 +1342,36 @@ fn wide_ui(
             });
         });
         // Hero cards
-        root.spawn(Node {
-            flex_grow: 1.0,
-            min_height: px(0),
-            padding: UiRect::axes(px(10), px(0)),
-            column_gap: px(8),
-            align_items: AlignItems::Stretch,
-            ..row()
-        })
-        .with_children(|cards| {
-            for (i, hero) in c.heroes.iter().enumerate() {
-                hero_card(cards, f, c, l, i, hero, cache, images);
-            }
+        // The cards scroll vertically when a short or touch-sized window cannot show them whole.
+        root.spawn((
+            Node {
+                flex_grow: 1.0,
+                flex_basis: px(0),
+                min_height: px(0),
+                flex_direction: FlexDirection::Column,
+                overflow: Overflow::scroll_y(),
+                ..default()
+            },
+            bevy::ui_widgets::ScrollArea,
+        ))
+        .with_children(|scroller| {
+            scroller
+                .spawn(Node {
+                    flex_shrink: 0.0,
+                    padding: UiRect::axes(px(10), px(0)),
+                    column_gap: px(8),
+                    align_items: AlignItems::Stretch,
+                    ..row()
+                })
+                .with_children(|cards| {
+                    for (i, hero) in c.heroes.iter().enumerate() {
+                        hero_card(cards, f, c, l, i, hero, cache, images);
+                    }
+                });
         });
         // Rules + start
         root.spawn(Node {
+            flex_shrink: 0.0,
             padding: UiRect::all(px(10)),
             justify_content: JustifyContent::SpaceBetween,
             flex_wrap: FlexWrap::Wrap,

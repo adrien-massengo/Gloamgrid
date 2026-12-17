@@ -59,15 +59,22 @@ pub fn combat_view(
         Node {
             flex_grow: 1.0,
             flex_basis: px(0),
+            min_height: px(0),
             flex_wrap: FlexWrap::Wrap,
             justify_content: JustifyContent::Center,
-            align_content: AlignContent::Center,
+            align_content: if ctx.lay.compact {
+                AlignContent::FlexStart
+            } else {
+                AlignContent::Center
+            },
             column_gap: px(8),
             row_gap: px(8),
             padding: UiRect::all(px(6)),
-            overflow: Overflow::clip(),
+            // A big boss card + its text can be taller than the arena (short screens): it scrolls.
+            overflow: Overflow::scroll_y(),
             ..row()
         },
+        bevy::ui_widgets::ScrollArea,
     ))
     .with_children(|grid| {
         let many = c.enemies.iter().filter(|e| e.alive()).count() > 6;
@@ -212,7 +219,7 @@ pub fn combat_view(
         if ctx.lay.phone() {
             3
         } else if ctx.lay.compact {
-            3
+            2
         } else {
             6
         },
@@ -289,15 +296,37 @@ pub fn combat_actions(p: &mut ChildSpawnerCommands, ctx: &Ctx) {
         CombatTab::Items if usable.is_empty() => CombatTab::Attack,
         t => t,
     };
-    p.spawn(Node {
-        justify_content: JustifyContent::SpaceBetween,
-        flex_wrap: FlexWrap::Wrap,
-        ..row()
-    })
-    .with_children(|r| {
-        r.spawn(head(f, format!("{}'s turn", hero.name), HEAD, GLOW));
-        r.spawn(text(f, format!("Target: {tname}"), SMALL, INK));
-    });
+    if ctx.lay.compact {
+        // Landscape phone: one tight line, the target name truncates rather than wrapping.
+        p.spawn(Node {
+            justify_content: JustifyContent::SpaceBetween,
+            column_gap: px(6),
+            flex_shrink: 0.0,
+            ..row()
+        })
+        .with_children(|r| {
+            r.spawn(head(f, format!("{}'s turn", hero.name), HEAD - 3.0, GLOW));
+            r.spawn((
+                text(f, format!("Target: {tname}"), SMALL - 1.0, INK),
+                Node {
+                    flex_shrink: 1.0,
+                    min_width: px(0),
+                    overflow: Overflow::clip(),
+                    ..default()
+                },
+            ));
+        });
+    } else {
+        p.spawn(Node {
+            justify_content: JustifyContent::SpaceBetween,
+            flex_wrap: FlexWrap::Wrap,
+            ..row()
+        })
+        .with_children(|r| {
+            r.spawn(head(f, format!("{}'s turn", hero.name), HEAD, GLOW));
+            r.spawn(text(f, format!("Target: {tname}"), SMALL, INK));
+        });
+    }
     if phone {
         segmented(
             p,
@@ -326,7 +355,21 @@ pub fn combat_actions(p: &mut ChildSpawnerCommands, ctx: &Ctx) {
             ],
         );
     }
-    let list_node = if phone {
+    let list_node = if ctx.lay.compact && !ctx.lay.phone() {
+        // Landscape phone: the list fills whatever the side panel has left and scrolls.
+        (
+            Node {
+                flex_direction: FlexDirection::Column,
+                row_gap: px(6),
+                flex_grow: 1.0,
+                flex_basis: px(0),
+                min_height: px(0),
+                overflow: Overflow::scroll_y(),
+                ..default()
+            },
+            bevy::ui_widgets::ScrollArea,
+        )
+    } else if phone {
         (
             Node {
                 flex_direction: FlexDirection::Column,
@@ -353,7 +396,7 @@ pub fn combat_actions(p: &mut ChildSpawnerCommands, ctx: &Ctx) {
                 .id()
             };
             let grid = if phone { Some(wrap(list)) } else { None };
-            let mut attack_buttons = |list: &mut ChildSpawnerCommands| {
+            let attack_buttons = |list: &mut ChildSpawnerCommands| {
                 for (i, it) in hero.weapons.iter().enumerate() {
                     let ItemKind::Weapon(w) = &it.kind else {
                         continue;
@@ -417,7 +460,7 @@ pub fn combat_actions(p: &mut ChildSpawnerCommands, ctx: &Ctx) {
                 }
             };
             if let Some(g) = grid {
-                list.commands().entity(g).with_children(&mut attack_buttons);
+                list.commands().entity(g).with_children(attack_buttons);
             } else {
                 attack_buttons(list);
             }
@@ -570,11 +613,9 @@ pub fn scene_view(
         padding: UiRect::all(px(10)),
         column_gap: px(12),
         row_gap: px(8),
-        align_items: if phone {
-            AlignItems::Stretch
-        } else {
-            AlignItems::FlexStart
-        },
+        // Stretch (not FlexStart): the text column needs a definite height or its scroll area
+        // collapses to nothing beside the art in landscape.
+        align_items: AlignItems::Stretch,
         flex_direction: if phone {
             FlexDirection::Column
         } else {
@@ -584,9 +625,7 @@ pub fn scene_view(
     })
     .with_children(|r| {
         let img = cache.get(images, sprite);
-        let art = if phone {
-            96.0
-        } else if ctx.lay.compact {
+        let art = if phone || ctx.lay.compact {
             96.0
         } else {
             128.0
@@ -600,7 +639,7 @@ pub fn scene_view(
                 align_self: if phone {
                     AlignSelf::Center
                 } else {
-                    AlignSelf::Auto
+                    AlignSelf::FlexStart
                 },
                 ..default()
             },
@@ -638,32 +677,43 @@ pub fn scene_view(
                     height: px(4),
                     ..default()
                 });
-                for (i, ch) in g.scene_choices().iter().enumerate() {
-                    let kind = if ch.code == 0 {
-                        BtnKind::Quiet
-                    } else if ch.label.starts_with("Attack") || ch.label.starts_with("Refuse") {
-                        BtnKind::Danger
-                    } else {
-                        BtnKind::Normal
-                    };
-                    let label = if ch.code == 0 {
-                        ch.label.clone()
-                    } else {
-                        format!("{}. {}", i + 1, ch.label)
-                    };
-                    button(
-                        list,
-                        f,
-                        label,
-                        Some(&ch.hint),
-                        UiAct::Game(Action::Choose(ch.code)),
-                        kind,
-                        ch.enabled,
-                    );
+                // Landscape phones show the choices in the side panel, always in reach.
+                if !ctx.lay.compact {
+                    scene_choices_ui(list, ctx);
                 }
             });
         });
     });
+}
+
+/// The choice buttons of the current scene (inline on portrait/desktop; in the side panel on
+/// landscape phones).
+pub fn scene_choices_ui(list: &mut ChildSpawnerCommands, ctx: &Ctx) {
+    let g = ctx.g;
+    let f = ctx.f;
+    for (i, ch) in g.scene_choices().iter().enumerate() {
+        let kind = if ch.code == 0 {
+            BtnKind::Quiet
+        } else if ch.label.starts_with("Attack") || ch.label.starts_with("Refuse") {
+            BtnKind::Danger
+        } else {
+            BtnKind::Normal
+        };
+        let label = if ch.code == 0 {
+            ch.label.clone()
+        } else {
+            format!("{}. {}", i + 1, ch.label)
+        };
+        button(
+            list,
+            f,
+            label,
+            Some(&ch.hint),
+            UiAct::Game(Action::Choose(ch.code)),
+            kind,
+            ch.enabled,
+        );
+    }
 }
 
 // ---- Shop ----------------------------------------------------------------------------------------
@@ -1087,7 +1137,8 @@ pub fn modal(
     cache: &mut SpriteCache,
     images: &mut Assets<Image>,
 ) {
-    let phone = ctx.lay.phone();
+    // Phones (portrait) and landscape phones use the full-screen sheet; roomy windows get a dialog.
+    let phone = ctx.lay.phone() || ctx.lay.compact;
     root.spawn((
         Node {
             position_type: PositionType::Absolute,
@@ -1128,14 +1179,20 @@ pub fn modal(
             }
             Modal::Pause => {
                 header(m, ctx, "Paused");
-                m.spawn(Node {
-                    flex_direction: FlexDirection::Column,
-                    row_gap: px(8),
-                    width: percent(100),
-                    max_width: px(380),
-                    align_self: AlignSelf::Center,
-                    ..default()
-                })
+                m.spawn((
+                    Node {
+                        flex_direction: FlexDirection::Column,
+                        row_gap: px(8),
+                        width: percent(100),
+                        max_width: px(380),
+                        align_self: AlignSelf::Center,
+                        flex_shrink: 1.0,
+                        min_height: px(0),
+                        overflow: Overflow::scroll_y(),
+                        ..default()
+                    },
+                    bevy::ui_widgets::ScrollArea,
+                ))
                 .with_children(|c| {
                     button(
                         c,
@@ -1265,7 +1322,7 @@ fn inventory_modal(
 ) {
     let g = ctx.g;
     let f = ctx.f;
-    let phone = ctx.lay.phone();
+    let phone = ctx.lay.phone() || ctx.lay.compact;
     let hi = ctx.ui.inv_hero.min(g.heroes.len().saturating_sub(1));
     let hero = &g.heroes[hi];
     let in_combat = matches!(g.phase, Phase::Combat(_));

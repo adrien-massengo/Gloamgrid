@@ -78,6 +78,8 @@ pub fn rebuild_play(
         root.spawn(Node {
             width: percent(100),
             height: percent(100),
+            min_width: px(0),
+            min_height: px(0),
             flex_direction: FlexDirection::Column,
             padding: safe_padding(&layout),
             ..default()
@@ -110,7 +112,7 @@ fn wide_body(
     targets: &mut FxTargets,
     cam: &MapCam,
 ) {
-    let side_w = if ctx.lay.compact { 270.0 } else { SIDE_W };
+    let side_w = if ctx.lay.compact { 300.0 } else { SIDE_W };
     screen
         .spawn(Node {
             flex_grow: 1.0,
@@ -123,13 +125,17 @@ fn wide_body(
             body.spawn(Node {
                 flex_grow: 1.0,
                 flex_basis: px(0),
+                // `min_*: 0` is essential: `overflow: clip` keeps the CSS "auto" minimum size, so
+                // without it tall content pushes the column past the screen edge.
+                min_width: px(0),
+                min_height: px(0),
                 flex_direction: FlexDirection::Column,
                 overflow: Overflow::clip(),
                 ..default()
             })
             .with_children(|main| {
                 if let Some((_, tip)) = &ctx.ui.tip
-                    && !(ctx.lay.compact && matches!(ctx.g.phase, Phase::Combat(_)))
+                    && !ctx.lay.compact
                 {
                     tip_banner(main, ctx, tip);
                 }
@@ -138,6 +144,8 @@ fn wide_body(
             body.spawn((
                 Node {
                     width: px(side_w),
+                    min_height: px(0),
+                    flex_shrink: 0.0,
                     flex_direction: FlexDirection::Column,
                     padding: UiRect::all(px(6)),
                     row_gap: px(6),
@@ -149,18 +157,91 @@ fn wide_body(
                 BorderColor::all(DIM),
             ))
             .with_children(|side| {
-                party_panel(side, ctx, cache, images, targets);
-                if matches!(ctx.g.phase, Phase::Exploring) {
-                    if ctx.lay.compact {
-                        explore_context(side, ctx, false);
-                    } else {
-                        explore_actions(side, ctx);
-                    }
-                } else {
-                    phase_actions(side, ctx);
+                if ctx.lay.compact {
+                    compact_side(side, ctx, cache, images, targets);
+                    return;
                 }
+                party_panel(side, ctx, cache, images, targets);
+                // Actions live in their own scroll region: on a short or touch-sized window (tablet
+                // landscape, small desktop window) nothing can fall off the bottom of the panel.
+                if matches!(ctx.g.phase, Phase::Combat(_)) {
+                    // Combat builds its own scrolling attack list.
+                    phase_actions(side, ctx);
+                    return;
+                }
+                let (n, sc) = scroll_col();
+                side.spawn((n, sc)).with_children(|actions| {
+                    if matches!(ctx.g.phase, Phase::Exploring) {
+                        explore_actions(actions, ctx);
+                    } else {
+                        phase_actions(actions, ctx);
+                    }
+                });
             });
         });
+}
+
+/// Landscape-phone side panel: the canvas is only ~360 units tall, so the party is a compact
+/// two-column grid (scrolls if the crew is large) and the actions get their own scroll region.
+/// Nothing in the panel can be pushed past the screen edge without a way to scroll to it.
+fn compact_side(
+    side: &mut ChildSpawnerCommands,
+    ctx: &Ctx,
+    cache: &mut SpriteCache,
+    images: &mut Assets<Image>,
+    targets: &mut FxTargets,
+) {
+    side.spawn((
+        Node {
+            flex_wrap: FlexWrap::Wrap,
+            column_gap: px(4),
+            row_gap: px(4),
+            flex_shrink: 1.0,
+            min_height: px(0),
+            max_height: px(ctx.lay.h * 0.36),
+            overflow: Overflow::scroll_y(),
+            ..row()
+        },
+        bevy::ui_widgets::ScrollArea,
+    ))
+    .with_children(|party| party_panel(party, ctx, cache, images, targets));
+    side.spawn((
+        Node {
+            flex_direction: FlexDirection::Column,
+            row_gap: px(4),
+            flex_grow: 1.0,
+            flex_basis: px(0),
+            min_height: px(0),
+            ..default()
+        },
+        BorderColor::all(DIM),
+    ))
+    .with_children(|actions| match &ctx.g.phase {
+        Phase::Exploring => {
+            let (n, sc) = scroll_col();
+            actions.spawn((n, sc)).with_children(|l| {
+                if let Some((_, tip)) = &ctx.ui.tip {
+                    tip_banner(l, ctx, tip);
+                }
+                if let Some(tile) = ctx.g.dungeon.tile(ctx.g.pos) {
+                    explore_items(l, ctx, tile);
+                }
+            });
+        }
+        Phase::Combat(_) => views::combat_actions(actions, ctx),
+        Phase::Scene(_) => {
+            let (n, sc) = scroll_col();
+            actions
+                .spawn((n, sc))
+                .with_children(|l| views::scene_choices_ui(l, ctx));
+        }
+        _ => {
+            let (n, sc) = scroll_col();
+            actions
+                .spawn((n, sc))
+                .with_children(|l| phase_actions(l, ctx));
+        }
+    });
 }
 
 /// Portrait layout: content on top, party strip and thumb-reach actions below.
@@ -254,7 +335,7 @@ fn phase_main(
         Phase::Exploring => {
             map_view(main, ctx, cache, images, cam);
             if !ctx.lay.phone() {
-                log_strip(main, ctx, if ctx.lay.compact { 3 } else { 6 });
+                log_strip(main, ctx, if ctx.lay.compact { 2 } else { 6 });
             }
         }
         Phase::Scene(_) => views::scene_view(main, ctx, cache, images),
@@ -868,6 +949,15 @@ fn party_panel(
                 border: UiRect::all(px(1)),
                 column_gap: px(6),
                 align_items: AlignItems::Center,
+                width: if !ctx.lay.compact {
+                    auto()
+                } else if g.heroes.len() >= 3 {
+                    percent(32)
+                } else {
+                    percent(49)
+                },
+                min_width: px(0),
+                overflow: Overflow::clip(),
                 ..row()
             },
             BackgroundColor(if h.alive { PANEL_HI } else { BG }),
@@ -886,14 +976,16 @@ fn party_panel(
             card.spawn((
                 ImageNode::new(img).with_color(if h.alive { Color::WHITE } else { DIM }),
                 Node {
-                    width: px(38),
-                    height: px(38),
+                    width: px(if ctx.lay.compact { 30 } else { 38 }),
+                    height: px(if ctx.lay.compact { 30 } else { 38 }),
+                    flex_shrink: 0.0,
                     ..default()
                 },
             ));
             card.spawn(Node {
                 flex_direction: FlexDirection::Column,
                 flex_grow: 1.0,
+                min_width: px(0),
                 ..default()
             })
             .with_children(|c| {
@@ -905,22 +997,32 @@ fn party_panel(
                     r.spawn(head(
                         ctx.f,
                         &h.name,
-                        HEAD - 2.0,
+                        if ctx.lay.compact {
+                            HEAD - 5.0
+                        } else {
+                            HEAD - 2.0
+                        },
                         if h.alive { INK } else { DIM },
                     ));
-                    r.spawn(text(
-                        ctx.f,
-                        if h.alive {
-                            format!("Lv{}", h.level)
-                        } else {
-                            "DEAD".into()
-                        },
-                        SMALL,
-                        if h.alive { SHADE } else { ACCENT },
-                    ));
+                    if !ctx.lay.compact || !h.alive {
+                        r.spawn(text(
+                            ctx.f,
+                            if h.alive {
+                                format!("Lv{}", h.level)
+                            } else {
+                                "DEAD".into()
+                            },
+                            SMALL,
+                            if h.alive { SHADE } else { ACCENT },
+                        ));
+                    }
                 });
                 if h.alive {
-                    hp_bar(c, ctx.f, h.hp, h.max_hp, 150.0);
+                    if ctx.lay.compact {
+                        hp_bar_fluid(c, ctx.f, h.hp, h.max_hp);
+                    } else {
+                        hp_bar(c, ctx.f, h.hp, h.max_hp, 150.0);
+                    }
                     let a = &h.abilities;
                     let luck = if h.luck_armed {
                         format!("Luck {} (armed)", h.luck)
@@ -958,11 +1060,12 @@ fn party_panel(
                 }
             })
             .collect();
-        p.spawn(text(
-            ctx.f,
-            format!("Allies: {}", allies.join(", ")),
-            SMALL,
-            INK,
+        p.spawn((
+            text(ctx.f, format!("Allies: {}", allies.join(", ")), SMALL, INK),
+            Node {
+                width: percent(100),
+                ..default()
+            },
         ));
     }
 }
@@ -1218,7 +1321,9 @@ fn explore_actions(p: &mut ChildSpawnerCommands, ctx: &Ctx) {
         cell(grid, None);
     });
 
-    explore_context(p, ctx, false);
+    if let Some(tile) = g.dungeon.tile(g.pos) {
+        explore_items(p, ctx, tile);
+    }
 }
 
 /// Context actions for the current chamber: interact, search, locked doors, peek, descend.
@@ -1228,7 +1333,6 @@ fn explore_context(p: &mut ChildSpawnerCommands, ctx: &Ctx, fixed: bool) {
     let Some(tile) = g.dungeon.tile(g.pos) else {
         return;
     };
-    let f = ctx.f;
     let node = if fixed {
         Node {
             flex_direction: FlexDirection::Column,
@@ -1243,84 +1347,213 @@ fn explore_context(p: &mut ChildSpawnerCommands, ctx: &Ctx, fixed: bool) {
             flex_direction: FlexDirection::Column,
             row_gap: px(4),
             flex_grow: 1.0,
+            flex_basis: px(0),
+            min_height: px(0),
             overflow: Overflow::scroll_y(),
             ..default()
         }
     };
     p.spawn((node, bevy::ui_widgets::ScrollArea))
-        .with_children(|list| {
-            // Interactions in this tile.
-            if let Some(kind) = g.interaction_here() {
-                let name = match kind {
-                    gloam_core::game::SceneKind::Contact(id) => gloam_core::scenario::get(gloam_core::scenario::Kind::Contact, id).name.to_string(),
-                    gloam_core::game::SceneKind::Site(id) => gloam_core::scenario::get(gloam_core::scenario::Kind::Site, id).name.to_string(),
-                    _ => "Treasure".into(),
-                };
-                button(list, f, format!("Interact: {name}"), None, UiAct::Game(Action::Interact), BtnKind::Primary, true);
+        .with_children(|list| explore_items(list, ctx, tile));
+}
+
+/// The contents of the explore context list (shared by the phone bar, wide panel and landscape panel).
+fn explore_items(list: &mut ChildSpawnerCommands, ctx: &Ctx, tile: &gloam_core::dungeon::Tile) {
+    let g = ctx.g;
+    let f = ctx.f;
+
+    // Interactions in this tile.
+    if let Some(kind) = g.interaction_here() {
+        let name = match kind {
+            gloam_core::game::SceneKind::Contact(id) => {
+                gloam_core::scenario::get(gloam_core::scenario::Kind::Contact, id)
+                    .name
+                    .to_string()
             }
-            if let Some(items) = g.floor.get(&g.pos).filter(|i| !i.is_empty()) {
-                button(list, f, format!("Search the floor ({})", items.len()), None, UiAct::Game(Action::Search), BtnKind::Normal, true);
+            gloam_core::game::SceneKind::Site(id) => {
+                gloam_core::scenario::get(gloam_core::scenario::Kind::Site, id)
+                    .name
+                    .to_string()
             }
-            // Locked doors.
-            let has = |k: fn(&ItemKind) -> bool| g.find_item(|i| k(&i.kind)).is_some();
-            for d in Dir::ALL {
-                if tile.exit(d) != (Exit::Door { locked: true }) {
-                    continue;
-                }
-                list.spawn(text(f, format!("Locked door ({}):", d.name()), SMALL, SHADE));
-                list.spawn(Node { flex_wrap: FlexWrap::Wrap, row_gap: px(4), ..row() }).with_children(|r| {
-                    if has(|k| *k == ItemKind::AccessChit) {
-                        button(r, f, "Access chit", Some("50% burns out"), UiAct::Game(Action::Unlock(d, UnlockMethod::Chit)), BtnKind::Normal, true);
-                    }
-                    if has(|k| *k == ItemKind::OverrideKey) {
-                        button(r, f, "Override key", None, UiAct::Game(Action::Unlock(d, UnlockMethod::Override)), BtnKind::Normal, true);
-                    }
-                    if has(|k| *k == ItemKind::BypassRig) {
-                        button(r, f, "Bypass rig", Some("FOC DR10"), UiAct::Game(Action::Unlock(d, UnlockMethod::Bypass)), BtnKind::Normal, true);
-                    }
-                    button(r, f, "Force", Some("BRN DR14, fail: d2 dmg"), UiAct::Game(Action::Unlock(d, UnlockMethod::Force)), BtnKind::Danger, true);
-                });
+            _ => "Treasure".into(),
+        };
+        button(
+            list,
+            f,
+            format!("Interact: {name}"),
+            None,
+            UiAct::Game(Action::Interact),
+            BtnKind::Primary,
+            true,
+        );
+    }
+    if let Some(items) = g.floor.get(&g.pos).filter(|i| !i.is_empty()) {
+        button(
+            list,
+            f,
+            format!("Search the floor ({})", items.len()),
+            None,
+            UiAct::Game(Action::Search),
+            BtnKind::Normal,
+            true,
+        );
+    }
+    // Locked doors.
+    let has = |k: fn(&ItemKind) -> bool| g.find_item(|i| k(&i.kind)).is_some();
+    for d in Dir::ALL {
+        if tile.exit(d) != (Exit::Door { locked: true }) {
+            continue;
+        }
+        list.spawn(text(
+            f,
+            format!("Locked door ({}):", d.name()),
+            SMALL,
+            SHADE,
+        ));
+        list.spawn(Node {
+            flex_wrap: FlexWrap::Wrap,
+            row_gap: px(4),
+            ..row()
+        })
+        .with_children(|r| {
+            if has(|k| *k == ItemKind::AccessChit) {
+                button(
+                    r,
+                    f,
+                    "Access chit",
+                    Some("50% burns out"),
+                    UiAct::Game(Action::Unlock(d, UnlockMethod::Chit)),
+                    BtnKind::Normal,
+                    true,
+                );
             }
-            // Peeking.
-            let methods: Vec<(PeekMethod, &str)> = [(PeekMethod::Scout, "drone scouts"), (PeekMethod::Lens, "lumen lens"), (PeekMethod::Probe, "scout drone")]
-                .into_iter()
-                .filter(|(m, _)| g.can_peek(*m))
-                .collect();
-            if let Some((m, label)) = methods.first() {
-                for d in Dir::ALL {
-                    if matches!(tile.exit(d), Exit::Door { .. }) && g.dungeon.tile(g.pos.step(d)).is_none() {
-                        button(list, f, format!("Peek {} ({label})", d.name()), Some("See what waits before entering"), UiAct::Game(Action::Peek(d, *m)), BtnKind::Quiet, true);
-                    }
-                }
+            if has(|k| *k == ItemKind::OverrideKey) {
+                button(
+                    r,
+                    f,
+                    "Override key",
+                    None,
+                    UiAct::Game(Action::Unlock(d, UnlockMethod::Override)),
+                    BtnKind::Normal,
+                    true,
+                );
             }
-            // Breaching tool.
-            let pick = g.find_item(|i| matches!(&i.kind, ItemKind::Weapon(w) if matches!(w.special, Some(WeaponSpecial::BreachCharge { charges }) if charges > 0)));
-            if pick.is_some() {
-                for d in Dir::ALL {
-                    if tile.exit(d) == Exit::Wall && !(g.pos == gloam_core::dungeon::ENTRANCE && d == Dir::S) {
-                        button(list, f, format!("Breach {} wall", d.name()), None, UiAct::Game(Action::BreakWall(d)), BtnKind::Quiet, true);
-                    }
-                }
+            if has(|k| *k == ItemKind::BypassRig) {
+                button(
+                    r,
+                    f,
+                    "Bypass rig",
+                    Some("FOC DR10"),
+                    UiAct::Game(Action::Unlock(d, UnlockMethod::Bypass)),
+                    BtnKind::Normal,
+                    true,
+                );
             }
-            // Lantern Ward chip.
-            for (h, hero) in g.heroes.iter().enumerate().filter(|(_, h)| h.alive) {
-                for (i, s) in hero.chips.iter().enumerate() {
-                    if let ItemKind::Chip(sc) = &s.kind
-                        && sc.sigil == Sigil::LanternWard && !g.flags.lumen_ward {
-                            button(list, f, format!("{}: run Lantern Ward", hero.name), Some(&format!("FOC DR{}: ward against the next monsters", sc.dr())), UiAct::Game(Action::CastLight { hero: h, chip: i }), BtnKind::Quiet, true);
-                        }
-                }
-            }
-            if g.flags.lumen_ward {
-                list.spawn(text(f, "A wall of light shields you.", SMALL, GLOW));
-            }
-            if g.flags.cloak_tiles > 0 {
-                list.spawn(text(f, format!("Ghostcloak: unnoticed for {} more chambers.", g.flags.cloak_tiles), SMALL, GLOW));
-            }
-            if g.dungeon.boss_defeated {
-                button(list, f, "Descend deeper", Some(&format!("Depth {} - monsters grow tougher", g.dungeon.depth + 1)), UiAct::Game(Action::Descend), BtnKind::Primary, true);
-            }
+            button(
+                r,
+                f,
+                "Force",
+                Some("BRN DR14, fail: d2 dmg"),
+                UiAct::Game(Action::Unlock(d, UnlockMethod::Force)),
+                BtnKind::Danger,
+                true,
+            );
         });
+    }
+    // Peeking.
+    let methods: Vec<(PeekMethod, &str)> = [
+        (PeekMethod::Scout, "drone scouts"),
+        (PeekMethod::Lens, "lumen lens"),
+        (PeekMethod::Probe, "scout drone"),
+    ]
+    .into_iter()
+    .filter(|(m, _)| g.can_peek(*m))
+    .collect();
+    if let Some((m, label)) = methods.first() {
+        for d in Dir::ALL {
+            if matches!(tile.exit(d), Exit::Door { .. }) && g.dungeon.tile(g.pos.step(d)).is_none()
+            {
+                button(
+                    list,
+                    f,
+                    format!("Peek {} ({label})", d.name()),
+                    Some("See what waits before entering"),
+                    UiAct::Game(Action::Peek(d, *m)),
+                    BtnKind::Quiet,
+                    true,
+                );
+            }
+        }
+    }
+    // Breaching tool.
+    let pick = g.find_item(|i| matches!(&i.kind, ItemKind::Weapon(w) if matches!(w.special, Some(WeaponSpecial::BreachCharge { charges }) if charges > 0)));
+    if pick.is_some() {
+        for d in Dir::ALL {
+            if tile.exit(d) == Exit::Wall
+                && !(g.pos == gloam_core::dungeon::ENTRANCE && d == Dir::S)
+            {
+                button(
+                    list,
+                    f,
+                    format!("Breach {} wall", d.name()),
+                    None,
+                    UiAct::Game(Action::BreakWall(d)),
+                    BtnKind::Quiet,
+                    true,
+                );
+            }
+        }
+    }
+    // Lantern Ward chip.
+    for (h, hero) in g.heroes.iter().enumerate().filter(|(_, h)| h.alive) {
+        for (i, s) in hero.chips.iter().enumerate() {
+            if let ItemKind::Chip(sc) = &s.kind
+                && sc.sigil == Sigil::LanternWard
+                && !g.flags.lumen_ward
+            {
+                button(
+                    list,
+                    f,
+                    format!("{}: run Lantern Ward", hero.name),
+                    Some(&format!(
+                        "FOC DR{}: ward against the next monsters",
+                        sc.dr()
+                    )),
+                    UiAct::Game(Action::CastLight { hero: h, chip: i }),
+                    BtnKind::Quiet,
+                    true,
+                );
+            }
+        }
+    }
+    if g.flags.lumen_ward {
+        list.spawn(text(f, "A wall of light shields you.", SMALL, GLOW));
+    }
+    if g.flags.cloak_tiles > 0 {
+        list.spawn(text(
+            f,
+            format!(
+                "Ghostcloak: unnoticed for {} more chambers.",
+                g.flags.cloak_tiles
+            ),
+            SMALL,
+            GLOW,
+        ));
+    }
+    if g.dungeon.boss_defeated {
+        button(
+            list,
+            f,
+            "Descend deeper",
+            Some(&format!(
+                "Depth {} - monsters grow tougher",
+                g.dungeon.depth + 1
+            )),
+            UiAct::Game(Action::Descend),
+            BtnKind::Primary,
+            true,
+        );
+    }
 }
 
 // ---- Tips ----------------------------------------------------------------------------------------

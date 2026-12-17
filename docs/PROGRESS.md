@@ -7,3 +7,4 @@
 - M4: art (monsters, bosses, tiles per sector, icons, endings, title, app icon), UI migration, audio.
 - v1.1.0: responsive mobile UI, gestures, accessibility, sprite/audio polish, crew-size balance, licences, public release.
 - Next: real-device Android testing and human playtesting (balance and audio are automated/provisional), see README roadmap.
+- v1.1.1: Android landscape hotfix (root layout overflow), compact landscape layout, layout audit tool, Android Back fix, x86_64 emulator workflow.

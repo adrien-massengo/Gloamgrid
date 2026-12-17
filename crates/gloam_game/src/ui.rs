@@ -679,7 +679,9 @@ fn keyboard(
         if !k.state.is_pressed() {
             continue;
         }
-        let back = matches!(k.key_code, KeyCode::Escape | KeyCode::BrowserBack);
+        // Android Back arrives as a *logical* `BrowserBack` (winit leaves its physical key unidentified).
+        let back = matches!(k.key_code, KeyCode::Escape | KeyCode::BrowserBack)
+            || matches!(k.logical_key, Key::BrowserBack);
         if back && !matches!(*state.get(), Screen::Create) {
             pending.0.push(UiAct::Back);
             continue;
@@ -882,7 +884,14 @@ pub fn root_node() -> impl Bundle {
         Node {
             width: percent(100),
             height: percent(100),
+            // Root cause of the v1.1.0 Android landscape defect: with the default `min-height:auto`
+            // a flex item grows to its content, so a screen taller than the viewport made the whole
+            // UI taller than the window and pushed controls off-screen with nothing to scroll.
+            // Every full-screen container must be allowed to shrink to the viewport.
+            min_width: px(0),
+            min_height: px(0),
             flex_direction: FlexDirection::Column,
+            overflow: Overflow::clip(),
             ..default()
         },
         BackgroundColor(BG),

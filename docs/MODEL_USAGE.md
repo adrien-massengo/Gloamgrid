@@ -14,3 +14,7 @@ unresolved problems (none were needed).
 
 *Read from the `model` field of the subagent transcripts. Reasoning **effort** (medium/low) is not exposed by the
 tooling and could not be verified. No Opus escalation occurred.
+
+## v1.1.1 (Android landscape hotfix)
+All work (root-cause tracing, layout changes, audit tool, emulator testing, tooling, docs, release) was done by the lead
+session, `claude-sonnet-5-5`. **No subagents were used** and there was no Opus escalation.
